@@ -246,4 +246,7 @@ A modern web-based graphical interface and orchestrator for centralizing remote 
    - After modifying React files, run `npm --prefix src/client run build` to confirm TypeScript compilation.
 6. **Mandatory Configuration Backup Integration (Export / Import):**
    - Whenever new entities, configuration settings, or parameters are added to the application from now on, developers and AI agents **MUST** also update `BackupRestoreController.cs` and `BackupRestoreModels.cs` (and the frontend `BackupRestore.tsx` if applicable) to ensure the new data is fully covered in the export and import/merge pipeline.
+7. **System Architecture Skill (Read First & Always Update):**
+   - For future prompts, read [`.agents/skills/system-architecture/SKILL.md`](.agents/skills/system-architecture/SKILL.md) first instead of re-analyzing the entire codebase.
+   - Whenever features, entities, endpoints, routes, or rules change, **MUST** update `.agents/skills/system-architecture/SKILL.md` to reflect the changes.
 

@@ -96,7 +96,7 @@ export function EnvironmentVariablesGrid({
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono text-muted-foreground pt-1">
           <div className="p-1.5 rounded bg-background border">
-            <span className="font-semibold text-foreground">STORE_PATH</span>: Storage outside container (<code className="text-primary">/store</code>)
+            <span className="font-semibold text-foreground">STORE_PATH</span>: App store directory (<code className="text-primary">/app/data/</code>)
           </div>
           <div className="p-1.5 rounded bg-background border">
             <span className="font-semibold text-foreground">HOST_PATH</span>: Target filesystem (<code className="text-primary">/host</code>)

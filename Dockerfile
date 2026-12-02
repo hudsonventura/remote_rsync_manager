@@ -39,7 +39,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Create directory for databases, static files, and external mounts
-RUN mkdir -p /app/data /app/wwwroot /store /host
+RUN mkdir -p /app/data /app/wwwroot /host
 
 # Copy published server
 COPY --from=server-publish /app/publish .

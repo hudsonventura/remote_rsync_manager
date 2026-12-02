@@ -26,6 +26,10 @@ public class ExecutionResult
     public double TransferSpeedBytesPerSecond { get; set; }
     public double Speedup { get; set; }
     public double DurationSeconds { get; set; }
+
+    public int ExitCode { get; set; }
+    public bool HasErrors { get; set; }
+    public string? WarningMessage { get; set; }
 }
 
 public class ExecutionItems

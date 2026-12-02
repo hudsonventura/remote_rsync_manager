@@ -1,5 +1,10 @@
 # Antigravity Rules — Remote Rsync Manager (Remember)
 
+## System Context & Living Documentation Skill
+
+- **Read Skill First:** For every new task, read `.agents/skills/system-architecture/SKILL.md` first instead of re-scanning or re-analyzing the entire repository. Only inspect specific target files you need to modify.
+- **Keep Skill Updated:** Whenever you add, remove, or modify features, models, endpoints, frontend routes, services, or rules, you **MUST** update `.agents/skills/system-architecture/SKILL.md` in the same task.
+
 ## Code Quality & Architecture Rules
 
 1. **Target Frameworks & Versions:**

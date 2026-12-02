@@ -66,11 +66,26 @@ public class NotificationService : INotificationService
 
             var executionType = isSimulation ? "🔍 Simulation" : (isAutomatic ? "⏰ Automatic" : "▶️ Manual");
             var message = new StringBuilder();
-            message.AppendLine($"✅ {executionType} Backup Completed");
+            if (result.HasErrors)
+            {
+                message.AppendLine($"⚠️ {executionType} Backup Completed with Errors");
+            }
+            else
+            {
+                message.AppendLine($"✅ {executionType} Backup Completed");
+            }
             message.AppendLine();
             message.AppendLine($"📋 Plan: {backupPlan.name}");
             message.AppendLine($"📁 Source: {backupPlan.source}");
             message.AppendLine($"💾 Destination: {backupPlan.destination}");
+            if (result.HasErrors && !string.IsNullOrWhiteSpace(result.WarningMessage))
+            {
+                var truncatedWarning = result.WarningMessage.Length > 500
+                    ? result.WarningMessage.Substring(0, 500) + "..."
+                    : result.WarningMessage;
+                message.AppendLine();
+                message.AppendLine($"⚠️ Warning (Exit code {result.ExitCode}): {truncatedWarning}");
+            }
             message.AppendLine();
             message.AppendLine("📊 Statistics:");
             message.AppendLine($"  • Total Files: {result.TotalFiles:N0}");

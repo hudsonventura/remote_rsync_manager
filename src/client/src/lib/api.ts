@@ -3,15 +3,26 @@
  * Update the API_URL here to change the backend endpoint
  */
 
-// Get API URL from environment variable, or use relative path for same-origin requests
-// If VITE_API_URL is set, use it. Otherwise, use empty string for relative URLs (same origin)
-// This allows the app to work in different deployment scenarios
-export const API_URL = import.meta.env.VITE_API_URL || ""
+// Get API URL from VITE_API_URL, fall back to backend port 5001 on Vite dev ports,
+// or use empty string for same-origin relative URLs in production.
+function resolveApiUrl(): string {
+  const envUrl = import.meta.env.VITE_API_URL
+  if (envUrl) {
+    return envUrl.replace(/\/$/, "")
+  }
 
-console.log("API_URL", API_URL)
-if (API_URL === "") {
-  console.error("API_URL is not set")
+  if (
+    typeof window !== "undefined" &&
+    import.meta.env.DEV &&
+    ["5173", "3000", "8080"].includes(window.location.port)
+  ) {
+    return `https://${window.location.hostname}:5001`
+  }
+
+  return ""
 }
+
+export const API_URL = resolveApiUrl()
 
 /**
  * Get the authentication token from session storage

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Terminal as XTerm } from "@xterm/xterm"
 import { FitAddon } from "@xterm/addon-fit"
 import { HubConnection, HubConnectionBuilder } from "@microsoft/signalr"
+import { API_URL } from "@/lib/api"
 import "@xterm/xterm/css/xterm.css"
 
 interface TerminalProps {
@@ -60,14 +61,11 @@ export function Terminal({ className }: TerminalProps) {
       return
     }
 
-    // Construct the hub URL
-    // If VITE_API_URL is set, use it; otherwise use current origin
-    const apiUrl = import.meta.env.VITE_API_URL || ""
+    // Construct the hub URL using centralized API_URL (handles Vite dev -> :5001 and production same-origin)
     let hubUrl: string
     
-    if (apiUrl) {
-      // Remove trailing slash if present
-      hubUrl = `${apiUrl.replace(/\/$/, "")}/hubs/terminal`
+    if (API_URL) {
+      hubUrl = `${API_URL}/hubs/terminal`
     } else {
       // Use current origin (same origin as the page)
       const protocol = window.location.protocol === "https:" ? "https:" : "http:"

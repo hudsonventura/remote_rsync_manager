@@ -49,6 +49,26 @@ public class BackupLogController : ControllerBase
                 })
                 .ToListAsync();
 
+            var finishedStatuses = await GetFinishedExecutionStatusesAsync(
+                executions.Where(e => e.EndDateTime.HasValue).Select(e => e.Id));
+
+            foreach (var exec in executions)
+            {
+                if (!exec.EndDateTime.HasValue)
+                {
+                    exec.Status = "Running";
+                }
+                else if (finishedStatuses.TryGetValue(exec.Id, out var statusInfo))
+                {
+                    exec.Status = statusInfo.Status;
+                    exec.ErrorCount = statusInfo.ErrorCount;
+                }
+                else
+                {
+                    exec.Status = "Interrupted";
+                }
+            }
+
             return Ok(executions);
         }
         catch (Exception ex)
@@ -377,32 +397,14 @@ public class BackupLogController : ControllerBase
             // Determine status based on execution completion and finish log
             if (execution.endDateTime.HasValue)
             {
-                // Execution has finished - check if it completed successfully or was interrupted
-                var finishLog = await _logContext.LogEntries
-                    .Where(log => log.executionId == executionId && log.fileName == "rsync-finish")
-                    .OrderByDescending(log => log.datetime)
-                    .FirstOrDefaultAsync();
-
-                if (finishLog != null)
+                var finishedStatuses = await GetFinishedExecutionStatusesAsync(new[] { executionId });
+                if (finishedStatuses.TryGetValue(executionId, out var statusInfo))
                 {
-                    // Check the action to determine if it was successful or failed
-                    if (finishLog.action == "CopyError")
-                    {
-                        stats.Status = "Interrupted";
-                    }
-                    else if (finishLog.reason.Contains("finished successfully") || 
-                             finishLog.reason.Contains("partial transfer"))
-                    {
-                        stats.Status = "Completed";
-                    }
-                    else
-                    {
-                        stats.Status = "Interrupted";
-                    }
+                    stats.Status = statusInfo.Status;
+                    stats.ErrorCount = statusInfo.ErrorCount;
                 }
                 else
                 {
-                    // No finish log found but endDateTime is set - likely interrupted
                     stats.Status = "Interrupted";
                 }
             }
@@ -632,17 +634,41 @@ public class BackupLogController : ControllerBase
 
             var backupPlanDict = backupPlans.ToDictionary(bp => bp.id, bp => bp.name);
 
-            // Map executions with backup plan names
-            var executionResponses = executions.Select(e => new AllExecutionsResponse
+            var finishedStatuses = await GetFinishedExecutionStatusesAsync(
+                executions.Where(e => e.endDateTime.HasValue).Select(e => e.id));
+
+            // Map executions with backup plan names and resolved status
+            var executionResponses = executions.Select(e =>
             {
-                Id = e.id,
-                BackupPlanId = e.backupPlanId,
-                BackupPlanName = backupPlanDict.ContainsKey(e.backupPlanId)
-                    ? backupPlanDict[e.backupPlanId]
-                    : "Unknown Plan",
-                Name = e.name,
-                StartDateTime = e.startDateTime,
-                EndDateTime = e.endDateTime
+                var status = "Running";
+                var errorCount = 0;
+
+                if (e.endDateTime.HasValue)
+                {
+                    if (finishedStatuses.TryGetValue(e.id, out var statusInfo))
+                    {
+                        status = statusInfo.Status;
+                        errorCount = statusInfo.ErrorCount;
+                    }
+                    else
+                    {
+                        status = "Interrupted";
+                    }
+                }
+
+                return new AllExecutionsResponse
+                {
+                    Id = e.id,
+                    BackupPlanId = e.backupPlanId,
+                    BackupPlanName = backupPlanDict.ContainsKey(e.backupPlanId)
+                        ? backupPlanDict[e.backupPlanId]
+                        : "Unknown Plan",
+                    Name = e.name,
+                    StartDateTime = e.startDateTime,
+                    EndDateTime = e.endDateTime,
+                    Status = status,
+                    ErrorCount = errorCount
+                };
             }).ToList();
 
             return Ok(executionResponses);
@@ -652,6 +678,67 @@ public class BackupLogController : ControllerBase
             _logger.LogError(ex, "Error retrieving all executions");
             return StatusCode(500, new { message = "An error occurred while retrieving executions", error = ex.Message });
         }
+    }
+
+    private async Task<Dictionary<Guid, (string Status, int ErrorCount)>> GetFinishedExecutionStatusesAsync(IEnumerable<Guid> finishedExecutionIds)
+    {
+        var ids = finishedExecutionIds.Distinct().ToList();
+        var result = new Dictionary<Guid, (string Status, int ErrorCount)>();
+        if (ids.Count == 0)
+        {
+            return result;
+        }
+
+        var relevantLogs = await _logContext.LogEntries
+            .Where(l => ids.Contains(l.executionId) &&
+                        (l.fileName == "rsync-finish" || l.action == "CopyError" || l.action == "DeleteError"))
+            .Select(l => new { l.executionId, l.fileName, l.action, l.reason, l.datetime })
+            .ToListAsync();
+
+        var grouped = relevantLogs.GroupBy(l => l.executionId).ToDictionary(g => g.Key, g => g.ToList());
+
+        foreach (var id in ids)
+        {
+            if (!grouped.TryGetValue(id, out var logsForExecution))
+            {
+                result[id] = ("Interrupted", 0);
+                continue;
+            }
+
+            var finishLog = logsForExecution
+                .Where(l => l.fileName == "rsync-finish")
+                .OrderByDescending(l => l.datetime)
+                .FirstOrDefault();
+
+            var errorCount = logsForExecution
+                .Count(l => l.fileName != "rsync-finish" && (l.action == "CopyError" || l.action == "DeleteError"));
+
+            var status = ResolveFinishedStatus(finishLog?.action, finishLog?.reason, errorCount);
+            result[id] = (status, errorCount);
+        }
+
+        return result;
+    }
+
+    private static string ResolveFinishedStatus(string? finishAction, string? finishReason, int errorCount)
+    {
+        if (string.IsNullOrEmpty(finishAction) || finishAction == "CopyError")
+        {
+            return "Interrupted";
+        }
+
+        var reason = finishReason ?? string.Empty;
+        if (reason.Contains("partial transfer", StringComparison.OrdinalIgnoreCase))
+        {
+            return "CompletedWithErrors";
+        }
+
+        if (reason.Contains("finished successfully", StringComparison.OrdinalIgnoreCase))
+        {
+            return errorCount > 0 ? "CompletedWithErrors" : "Completed";
+        }
+
+        return "Interrupted";
     }
 }
 
@@ -683,6 +770,8 @@ public class BackupExecutionResponse
     public DateTime? EndDateTime { get; set; }
     public bool IsAutomatic { get; set; }
     public bool IsSimulation { get; set; }
+    public string Status { get; set; } = "Unknown";
+    public int ErrorCount { get; set; }
 }
 
 public class ExecutionStatsResponse
@@ -691,6 +780,7 @@ public class ExecutionStatsResponse
     public DateTime StartDateTime { get; set; }
     public DateTime? EndDateTime { get; set; }
     public string Status { get; set; } = "Unknown";
+    public int ErrorCount { get; set; }
     public string? CurrentFileName { get; set; }
     public string? CurrentFilePath { get; set; }
     public string RsyncCommand { get; set; } = string.Empty;
@@ -741,6 +831,8 @@ public class AllExecutionsResponse
     public string Name { get; set; } = string.Empty;
     public DateTime StartDateTime { get; set; }
     public DateTime? EndDateTime { get; set; }
+    public string Status { get; set; } = "Unknown";
+    public int ErrorCount { get; set; }
 }
 
 

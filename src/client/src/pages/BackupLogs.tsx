@@ -3,9 +3,10 @@ import { useNavigate, useParams } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { ArrowLeft, ChevronLeft, ChevronRight, X, ArrowUpDown, ArrowUp, ArrowDown, Clock, CheckCircle2, Loader2, Copy, Check } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, X, ArrowUpDown, ArrowUp, ArrowDown, Copy, Check, AlertTriangle } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import { formatDateTimeWithTimezone } from "@/components/TimezoneSelector"
+import { ExecutionStatusBadge, isTerminalExecutionStatus } from "@/components/ExecutionStatusBadge"
 
 interface LogEntry {
   id: string
@@ -37,6 +38,8 @@ interface BackupExecution {
   endDateTime: string | null
   isAutomatic: boolean
   isSimulation: boolean
+  status?: string
+  errorCount?: number
 }
 
 interface ExecutionStats {
@@ -44,6 +47,7 @@ interface ExecutionStats {
   startDateTime: string
   endDateTime: string | null
   status: string
+  errorCount?: number
   currentFileName: string | null
   currentFilePath: string | null
   rsyncCommand: string
@@ -92,60 +96,6 @@ function formatDateTime(dateTime: string, timezone: string = "UTC"): string {
 
 function formatExecutionDateTime(dateTime: string, timezone: string = "UTC"): string {
   return formatDateTimeWithTimezone(dateTime, timezone)
-}
-
-function getStatusDisplay(status: string): { icon: React.ReactNode; color: string; text: string } {
-  switch (status) {
-    case "Starting":
-      return {
-        icon: <Loader2 className="h-5 w-5 animate-spin" />,
-        color: "text-blue-600 dark:text-blue-400",
-        text: "Starting..."
-      }
-    case "Analyzing":
-      return {
-        icon: <Loader2 className="h-5 w-5 animate-spin" />,
-        color: "text-yellow-600 dark:text-yellow-400",
-        text: "Analyzing Directory Structure"
-      }
-    case "Copying":
-      return {
-        icon: <Loader2 className="h-5 w-5 animate-spin" />,
-        color: "text-orange-600 dark:text-orange-400",
-        text: "Copying Files"
-      }
-    case "Finalizing":
-      return {
-        icon: <Loader2 className="h-5 w-5 animate-spin" />,
-        color: "text-purple-600 dark:text-purple-400",
-        text: "Finalizing Backup"
-      }
-    case "Completed":
-      return {
-        icon: <CheckCircle2 className="h-5 w-5" />,
-        color: "text-green-600 dark:text-green-400",
-        text: "Completed"
-      }
-    case "Interrupted":
-      return {
-        icon: <X className="h-5 w-5" />,
-        color: "text-red-600 dark:text-red-400",
-        text: "Interrupted"
-      }
-    case "Finished":
-      // Legacy status - treat as Completed
-      return {
-        icon: <CheckCircle2 className="h-5 w-5" />,
-        color: "text-green-600 dark:text-green-400",
-        text: "Completed"
-      }
-    default:
-      return {
-        icon: <Clock className="h-5 w-5" />,
-        color: "text-gray-600 dark:text-gray-400",
-        text: "Unknown"
-      }
-  }
 }
 
 export function BackupLogs() {
@@ -366,9 +316,9 @@ export function BackupLogs() {
 
     fetchExecutionStats()
 
-    // Auto-refresh stats if execution is not completed or interrupted
+    // Auto-refresh stats if execution is not in a terminal state
     const interval = setInterval(() => {
-      if (executionStats && executionStats.status !== "Completed" && executionStats.status !== "Interrupted" && executionStats.status !== "Finished") {
+      if (executionStats && !isTerminalExecutionStatus(executionStats.status)) {
         fetchExecutionStats()
       }
     }, 3000) // Refresh every 3 seconds
@@ -550,17 +500,11 @@ export function BackupLogs() {
                               : <span className="text-muted-foreground/50">In progress...</span>}
                           </td>
                           <td className="p-3 text-sm">
-                            {execution.endDateTime ? (
-                              <span className="flex items-center gap-1 text-green-600 dark:text-green-400">
-                                <CheckCircle2 className="h-4 w-4" />
-                                Completed
-                              </span>
-                            ) : (
-                              <span className="flex items-center gap-1 text-blue-600 dark:text-blue-400">
-                                <Clock className="h-4 w-4" />
-                                Running
-                              </span>
-                            )}
+                            <ExecutionStatusBadge
+                              status={execution.status}
+                              endDateTime={execution.endDateTime}
+                              errorCount={execution.errorCount}
+                            />
                           </td>
                           <td className="p-3 text-sm">
                             <Button
@@ -634,16 +578,32 @@ export function BackupLogs() {
             <div className="rounded-lg border bg-card p-6 shadow-sm">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-semibold">Execution Statistics</h2>
-                {(() => {
-                  const statusDisplay = getStatusDisplay(executionStats.status)
-                  return (
-                    <div className={`flex items-center gap-2 ${statusDisplay.color} font-semibold`}>
-                      {statusDisplay.icon}
-                      <span>{statusDisplay.text}</span>
-                    </div>
-                  )
-                })()}
+                <ExecutionStatusBadge
+                  status={executionStats.status}
+                  endDateTime={executionStats.endDateTime}
+                  errorCount={executionStats.errorCount}
+                  size="md"
+                />
               </div>
+
+              {executionStats.status === "CompletedWithErrors" && (
+                <div className="mb-4 flex items-center justify-between gap-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Partial transfer: rsync completed with{" "}
+                      <strong>{executionStats.errorCount ?? 0}</strong> file/permission error(s). Some files were skipped.
+                    </span>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleFilterChange("action", "CopyError")}
+                  >
+                    Filter Copy Errors
+                  </Button>
+                </div>
+              )}
               
               {/* File Count Statistics Card */}
               <div className="rounded-lg border bg-muted/50 p-4 mb-4">
@@ -753,7 +713,7 @@ export function BackupLogs() {
 
 
               {/* Current File Being Processed */}
-              {executionStats.currentFileName && executionStats.status !== "Completed" && executionStats.status !== "Interrupted" && executionStats.status !== "Finished" && (
+              {executionStats.currentFileName && !isTerminalExecutionStatus(executionStats.status) && (
                 <div className="mt-4 pt-4 border-t">
                   <div className="space-y-2">
                     <p className="text-sm text-muted-foreground">Currently Processing</p>
@@ -829,8 +789,11 @@ export function BackupLogs() {
                   >
                     <option value="All">All</option>
                     <option value="Copy">Copy</option>
+                    <option value="CopyError">Copy Error</option>
                     <option value="Delete">Delete</option>
+                    <option value="DeleteError">Delete Error</option>
                     <option value="Ignored">Ignored</option>
+                    <option value="System">System</option>
                     <option value="Milestone">Milestone</option>
                   </select>
                 </div>

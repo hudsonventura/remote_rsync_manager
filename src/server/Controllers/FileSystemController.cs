@@ -9,6 +9,9 @@ namespace server.Controllers;
 [Authorize]
 public class FileSystemController : ControllerBase
 {
+    private const string FixedHostPath = "/host";
+    private const string FixedStorePath = "/app/data";
+
     private readonly ILogger<FileSystemController> _logger;
 
     public FileSystemController(ILogger<FileSystemController> logger)
@@ -30,15 +33,11 @@ public class FileSystemController : ControllerBase
     {
         var allowedRoots = GetAllowedRoots();
 
-        // Determine default path: if dir is not provided or asks for root, point to first available allowed root
+        // Determine default path: always start from /host when root or empty is requested
         string directoryPath;
         if (string.IsNullOrWhiteSpace(dir) || dir == "/" || dir == "C:\\" || dir == "\\")
         {
-            directoryPath = allowedRoots.FirstOrDefault(Directory.Exists) ?? allowedRoots[0];
-            if (!Directory.Exists(directoryPath))
-            {
-                try { Directory.CreateDirectory(directoryPath); } catch { }
-            }
+            directoryPath = FixedHostPath;
         }
         else
         {
@@ -64,7 +63,7 @@ public class FileSystemController : ControllerBase
             if (!isAllowed)
             {
                 _logger.LogWarning("Access denied to directory outside allowed roots: {Path}", fullPath);
-                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Access denied: browsing is restricted to storage paths (/store, /host, data)." });
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Access denied: browsing is restricted to storage paths (/host, /app/data/)." });
             }
 
             // Check if directory exists
@@ -247,7 +246,7 @@ public class FileSystemController : ControllerBase
             string parentDirectory;
             if (string.IsNullOrWhiteSpace(request.ParentPath) || request.ParentPath == "/" || request.ParentPath == "C:\\" || request.ParentPath == "\\")
             {
-                parentDirectory = allowedRoots.FirstOrDefault(Directory.Exists) ?? allowedRoots[0];
+                parentDirectory = FixedHostPath;
             }
             else
             {
@@ -276,7 +275,7 @@ public class FileSystemController : ControllerBase
             if (!isAllowed)
             {
                 _logger.LogWarning("Access denied creating directory outside allowed roots: {Path}", fullPath);
-                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Access denied: creating directories is restricted to storage paths (/store, /host, data)." });
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Access denied: creating directories is restricted to storage paths (/host, /app/data/)." });
             }
 
             if (Directory.Exists(fullPath))
@@ -318,30 +317,17 @@ public class FileSystemController : ControllerBase
 
     private List<string> GetAllowedRoots()
     {
-        var roots = new List<string>();
+        var roots = new List<string>
+        {
+            Path.GetFullPath(FixedHostPath),
+            Path.GetFullPath(FixedStorePath)
+        };
+
         var dataDirectory = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "data"));
-        roots.Add(dataDirectory);
-
-        var storeEnv = Environment.GetEnvironmentVariable("STORE_PATH") ?? "/store";
-        try
+        if (!roots.Contains(dataDirectory, StringComparer.OrdinalIgnoreCase))
         {
-            if (Directory.Exists(storeEnv)) roots.Add(Path.GetFullPath(storeEnv));
-            else if (Directory.Exists("/store")) roots.Add("/store");
+            roots.Add(dataDirectory);
         }
-        catch { }
-
-        var hostEnv = Environment.GetEnvironmentVariable("HOST_PATH") ?? "/host";
-        try
-        {
-            if (Directory.Exists(hostEnv)) roots.Add(Path.GetFullPath(hostEnv));
-            else if (Directory.Exists("/host")) roots.Add("/host");
-        }
-        catch { }
-
-        var localStore = Path.Combine(dataDirectory, "store");
-        if (!roots.Contains(localStore)) roots.Add(localStore);
-        var localHost = Path.Combine(dataDirectory, "host");
-        if (!roots.Contains(localHost)) roots.Add(localHost);
 
         return roots;
     }

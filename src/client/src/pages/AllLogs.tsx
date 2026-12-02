@@ -3,9 +3,10 @@ import { useNavigate, useParams } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { ArrowLeft, ChevronLeft, ChevronRight, X, ArrowUpDown, ArrowUp, ArrowDown, Clock, CheckCircle2 } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, X, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import { formatDateTimeWithTimezone } from "@/components/TimezoneSelector"
+import { ExecutionStatusBadge } from "@/components/ExecutionStatusBadge"
 
 interface LogEntry {
   id: string
@@ -34,6 +35,8 @@ interface BackupExecution {
   name: string
   startDateTime: string
   endDateTime: string | null
+  status?: string
+  errorCount?: number
 }
 
 function formatFileSize(bytes: number | null): string {
@@ -364,17 +367,11 @@ export function AllLogs() {
                               : <span className="text-muted-foreground/50">In progress...</span>}
                           </td>
                           <td className="p-3 text-sm">
-                            {execution.endDateTime ? (
-                              <span className="flex items-center gap-1 text-green-600 dark:text-green-400">
-                                <CheckCircle2 className="h-4 w-4" />
-                                Completed
-                              </span>
-                            ) : (
-                              <span className="flex items-center gap-1 text-blue-600 dark:text-blue-400">
-                                <Clock className="h-4 w-4" />
-                                Running
-                              </span>
-                            )}
+                            <ExecutionStatusBadge
+                              status={execution.status}
+                              endDateTime={execution.endDateTime}
+                              errorCount={execution.errorCount}
+                            />
                           </td>
                           <td className="p-3 text-sm">
                             <Button
@@ -469,8 +466,11 @@ export function AllLogs() {
                   >
                     <option value="All">All</option>
                     <option value="Copy">Copy</option>
+                    <option value="CopyError">Copy Error</option>
                     <option value="Delete">Delete</option>
+                    <option value="DeleteError">Delete Error</option>
                     <option value="Ignored">Ignored</option>
+                    <option value="System">System</option>
                     <option value="Milestone">Milestone</option>
                   </select>
                 </div>

@@ -106,8 +106,8 @@ public class ExtensionExecutor
             }
 
             // Fixed built-in environment variables for Remember extensions
-            var storePath = ResolveStorePath(dataDirectory);
-            var hostPath = ResolveHostPath(dataDirectory);
+            const string storePath = "/app/data/";
+            const string hostPath = "/host";
 
             startInfo.Environment["STORE_PATH"] = storePath;
             startInfo.Environment["REMEMBER_STORE_PATH"] = storePath;
@@ -355,78 +355,6 @@ public class ExtensionExecutor
         public string value { get; set; } = string.Empty;
         public string? type { get; set; }
         public bool? isSecret { get; set; }
-    }
-
-    private static string ResolveStorePath(string dataDirectory)
-    {
-        var envStore = Environment.GetEnvironmentVariable("STORE_PATH")
-            ?? Environment.GetEnvironmentVariable("REMEMBER_STORE_PATH");
-
-        if (!string.IsNullOrWhiteSpace(envStore))
-        {
-            try
-            {
-                if (!Directory.Exists(envStore))
-                {
-                    Directory.CreateDirectory(envStore);
-                }
-            }
-            catch { }
-            return envStore;
-        }
-
-        if (Directory.Exists("/store"))
-        {
-            return "/store";
-        }
-
-        var localStore = Path.Combine(dataDirectory, "store");
-        try
-        {
-            if (!Directory.Exists(localStore))
-            {
-                Directory.CreateDirectory(localStore);
-            }
-        }
-        catch { }
-
-        return localStore;
-    }
-
-    private static string ResolveHostPath(string dataDirectory)
-    {
-        var envHost = Environment.GetEnvironmentVariable("HOST_PATH")
-            ?? Environment.GetEnvironmentVariable("REMEMBER_HOST_PATH");
-
-        if (!string.IsNullOrWhiteSpace(envHost))
-        {
-            try
-            {
-                if (!Directory.Exists(envHost))
-                {
-                    Directory.CreateDirectory(envHost);
-                }
-            }
-            catch { }
-            return envHost;
-        }
-
-        if (Directory.Exists("/host"))
-        {
-            return "/host";
-        }
-
-        var localHost = Path.Combine(dataDirectory, "host");
-        try
-        {
-            if (!Directory.Exists(localHost))
-            {
-                Directory.CreateDirectory(localHost);
-            }
-        }
-        catch { }
-
-        return localHost;
     }
 }
 

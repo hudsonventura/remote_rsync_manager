@@ -22,9 +22,11 @@ interface ServerFileBrowserProps {
   initialPath?: string
 }
 
-export function ServerFileBrowser({ open, onClose, onSelect, initialPath }: ServerFileBrowserProps) {
-  const [currentPath, setCurrentPath] = useState("")
-  const [inputPath, setInputPath] = useState("")
+const DEFAULT_HOST_ROOT = "/host"
+
+export function ServerFileBrowser({ open, onClose, onSelect }: ServerFileBrowserProps) {
+  const [currentPath, setCurrentPath] = useState(DEFAULT_HOST_ROOT)
+  const [inputPath, setInputPath] = useState(DEFAULT_HOST_ROOT)
   const [items, setItems] = useState<FileSystemItem[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -40,40 +42,25 @@ export function ServerFileBrowser({ open, onClose, onSelect, initialPath }: Serv
       setNewDirName("")
       setCreateDirError(null)
 
-      // Use initialPath if provided, otherwise start with root path
-      let startPath = "/"
-      if (initialPath) {
-        const normalizedPath = initialPath.trim()
-        if (normalizedPath) {
-          // Remove trailing slashes to normalize, but keep the path as-is
-          startPath = normalizedPath.replace(/[/\\]+$/, "") || "/"
-        }
-      }
+      const startPath = DEFAULT_HOST_ROOT
       setCurrentPath(startPath)
       setInputPath(startPath)
       setPathHistory([startPath])
       loadDirectory(startPath)
     }
-  }, [open, initialPath])
+  }, [open])
 
   const loadDirectory = async (path: string) => {
     setIsLoading(true)
     setError(null)
 
     try {
-      const url = path 
-        ? `/api/filesystem/browse?dir=${encodeURIComponent(path)}`
-        : `/api/filesystem/browse`
+      const targetPath = path || DEFAULT_HOST_ROOT
+      const url = `/api/filesystem/browse?dir=${encodeURIComponent(targetPath)}`
       const data: FileSystemItem[] = await apiGet<FileSystemItem[]>(url)
       setItems(data)
-      
-      // Set the current path to what we requested, or resolve to the actual item path if starting from "/"
-      let displayPath = path || "/"
-      if ((!path || path === "/") && data.length > 0 && data[0].path) {
-        displayPath = data[0].path
-      }
-      setCurrentPath(displayPath)
-      setInputPath(displayPath)
+      setCurrentPath(targetPath)
+      setInputPath(targetPath)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load directory")
     } finally {
@@ -82,20 +69,24 @@ export function ServerFileBrowser({ open, onClose, onSelect, initialPath }: Serv
   }
 
   const getParentDirectory = (path: string): string => {
-    const trimmed = path.trim()
-    if (!trimmed || trimmed === "/" || trimmed === "\\") {
-      return "/"
+    const normalized = path.trim().replace(/[/\\]+$/, "")
+    if (!normalized || normalized === DEFAULT_HOST_ROOT) {
+      return DEFAULT_HOST_ROOT
     }
-    const normalized = trimmed.replace(/[/\\]+$/, "")
-    if (!normalized) return "/"
-    const lastSlash = normalized.lastIndexOf("/")
-    const lastBackslash = normalized.lastIndexOf("\\")
-    const lastSep = Math.max(lastSlash, lastBackslash)
-    if (lastSep <= 0) return "/"
-    return normalized.substring(0, lastSep) || "/"
+    const lastSep = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"))
+    if (lastSep <= 0) return DEFAULT_HOST_ROOT
+    const parent = normalized.substring(0, lastSep)
+    if (!parent.startsWith(DEFAULT_HOST_ROOT)) {
+      return DEFAULT_HOST_ROOT
+    }
+    return parent || DEFAULT_HOST_ROOT
   }
 
-  const isAtRoot = !currentPath || currentPath.trim() === "/" || currentPath.trim() === "\\" || currentPath.trim().replace(/[/\\]+$/, "") === ""
+  const isAtRoot =
+    !currentPath ||
+    currentPath.trim().replace(/[/\\]+$/, "") === "" ||
+    currentPath.trim().replace(/[/\\]+$/, "") === "/" ||
+    currentPath.trim().replace(/[/\\]+$/, "") === DEFAULT_HOST_ROOT
 
   const handleItemClick = (item: FileSystemItem) => {
     if (item.type === "directory") {
@@ -127,7 +118,7 @@ export function ServerFileBrowser({ open, onClose, onSelect, initialPath }: Serv
   }
 
   const handleNavigateToInput = () => {
-    const target = inputPath.trim() || "/"
+    const target = inputPath.trim() || DEFAULT_HOST_ROOT
     if (target === currentPath) {
       loadDirectory(target)
       return
@@ -137,7 +128,7 @@ export function ServerFileBrowser({ open, onClose, onSelect, initialPath }: Serv
   }
 
   const handleSelectCurrentPath = () => {
-    const pathToSelect = inputPath.trim() || currentPath || "/"
+    const pathToSelect = inputPath.trim() || currentPath || DEFAULT_HOST_ROOT
     onSelect(pathToSelect)
     onClose()
   }
@@ -394,7 +385,7 @@ export function ServerFileBrowser({ open, onClose, onSelect, initialPath }: Serv
 
         <div className="flex items-center justify-between p-4 border-t">
           <span className="text-xs text-muted-foreground font-mono truncate max-w-[280px]">
-            server:{currentPath || "/"}
+            server:{currentPath || DEFAULT_HOST_ROOT}
           </span>
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={onClose}>

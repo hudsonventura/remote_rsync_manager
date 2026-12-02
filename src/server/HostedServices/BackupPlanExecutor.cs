@@ -307,6 +307,9 @@ public class BackupPlanExecutor
             var logEntriesBatch = new List<LogEntry>();
             var lastSaveTime = DateTime.UtcNow;
             var batchLock = new object();
+            var errorLogTasks = new List<Task>();
+            var errorTasksLock = new object();
+            var hasTransferErrors = false;
             const int BatchSaveIntervalSeconds = 2; // Save logs every 2 seconds
             const int MaxBatchSize = 50; // Save when batch reaches 50 entries
             LogEntry? lastFileEntry = null; // Track last file entry to update with size from progress lines
@@ -441,26 +444,28 @@ public class BackupPlanExecutor
                     
                     // Log permission denied and other access errors to database in real-time
                     var errorLine = e.Data.Trim();
-                    if (errorLine.Contains("Permission denied") || 
-                        errorLine.Contains("opendir") && errorLine.Contains("failed") ||
-                        errorLine.StartsWith("rsync: [sender]") || 
+                    if (errorLine.Contains("Permission denied", StringComparison.OrdinalIgnoreCase) ||
+                        errorLine.Contains("failed to open", StringComparison.OrdinalIgnoreCase) ||
+                        (errorLine.Contains("opendir") && errorLine.Contains("failed")) ||
+                        errorLine.StartsWith("rsync: [sender]") ||
                         errorLine.StartsWith("rsync: [receiver]"))
                     {
-                        _ = Task.Run(async () =>
+                        var saveErrorTask = Task.Run(async () =>
                         {
                             try
                             {
                                 using var logScope = _serviceScopeFactory.CreateScope();
                                 var logContext = logScope.ServiceProvider.GetRequiredService<LogDbContext>();
                                 
-                                // Extract file path from error if possible
+                                // Extract file path from quoted path in rsync error (e.g., opendir "..." or send_files failed to open "...")
                                 var filePath = "";
                                 var fileName = "rsync-error";
-                                var match = Regex.Match(errorLine, @"opendir\s+""([^""]+)""");
+                                var match = Regex.Match(errorLine, @"""([^""]+)""");
                                 if (match.Success)
                                 {
                                     filePath = match.Groups[1].Value;
-                                    fileName = Path.GetFileName(filePath);
+                                    var extractedName = Path.GetFileName(filePath.TrimEnd('/'));
+                                    fileName = string.IsNullOrEmpty(extractedName) ? filePath : extractedName;
                                 }
                                 
                                 var errorLogEntry = new LogEntry
@@ -482,6 +487,12 @@ public class BackupPlanExecutor
                                 _logger.LogWarning(ex, "Failed to save rsync error log entry");
                             }
                         });
+
+                        lock (errorTasksLock)
+                        {
+                            hasTransferErrors = true;
+                            errorLogTasks.Add(saveErrorTask);
+                        }
                     }
                 }
             };
@@ -491,6 +502,17 @@ public class BackupPlanExecutor
             process.BeginErrorReadLine();
 
             await process.WaitForExitAsync();
+
+            // Wait for any pending stderr error log writes to finish before recording execution completion
+            List<Task> pendingErrorTasks;
+            lock (errorTasksLock)
+            {
+                pendingErrorTasks = new List<Task>(errorLogTasks);
+            }
+            if (pendingErrorTasks.Count > 0)
+            {
+                await Task.WhenAll(pendingErrorTasks);
+            }
 
             var endTime = DateTime.UtcNow;
             var duration = endTime - startTime;
@@ -575,6 +597,19 @@ public class BackupPlanExecutor
 
             // Parse statistics from rsync output
             ParseRsyncStatistics(output, result, duration.TotalSeconds);
+            result.ExitCode = process.ExitCode;
+            bool recordedTransferErrors;
+            lock (errorTasksLock)
+            {
+                recordedTransferErrors = hasTransferErrors;
+            }
+            result.HasErrors = process.ExitCode == 23 || recordedTransferErrors;
+            if (result.HasErrors)
+            {
+                result.WarningMessage = !string.IsNullOrWhiteSpace(error)
+                    ? error.Trim()
+                    : "Some files failed to transfer or were skipped during rsync execution.";
+            }
 
             // Save all rsync statistics to database at the end
             // Include statistics even for partial transfers (exit code 23)
@@ -622,6 +657,11 @@ public class BackupPlanExecutor
             if (isSimulation)
             {
                 ParseRsyncOutput(output, result);
+            }
+            else if (result.HasErrors)
+            {
+                _logger.LogWarning("Backup completed with errors/partial transfer for backup plan {BackupPlanId} (Exit code: {ExitCode})",
+                    backupPlan.id, process.ExitCode);
             }
             else
             {
