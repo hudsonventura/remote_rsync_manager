@@ -7,6 +7,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, X, ArrowUpDown, ArrowUp, ArrowDow
 import { apiGet } from "@/lib/api"
 import { formatDateTimeWithTimezone } from "@/components/TimezoneSelector"
 import { ExecutionStatusBadge, isTerminalExecutionStatus } from "@/components/ExecutionStatusBadge"
+import { LastSuccessfulBackupInfo } from "@/components/LastSuccessfulBackupInfo"
 
 interface LogEntry {
   id: string
@@ -29,6 +30,7 @@ interface LogsResponse {
 interface BackupPlan {
   id: string
   name: string
+  lastSuccessfulBackupAt?: string | null
 }
 
 interface BackupExecution {
@@ -444,9 +446,12 @@ export function BackupLogs() {
             <div>
               <h1 className="text-3xl font-bold">Backup Executions</h1>
               {backupPlan && (
-                <p className="text-muted-foreground mt-2">
-                  {backupPlan.name}
-                </p>
+                <div className="mt-2 space-y-1">
+                  <p className="text-muted-foreground">
+                    {backupPlan.name}
+                  </p>
+                  <LastSuccessfulBackupInfo dateTime={backupPlan.lastSuccessfulBackupAt} />
+                </div>
               )}
             </div>
           </div>

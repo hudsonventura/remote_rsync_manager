@@ -11,5 +11,6 @@ public class BackupPlanResponse
     public bool Active { get; set; } = false;
     public Guid? AgentId { get; set; }
     public string? AgentHostname { get; set; }
+    public DateTime? LastSuccessfulBackupAt { get; set; }
 }
 

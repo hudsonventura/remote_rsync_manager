@@ -107,6 +107,9 @@ public class BackupRestoreController : ControllerBase
                     RsyncUser = bp.rsyncUser,
                     RsyncPort = bp.rsyncPort,
                     RsyncSshKey = bp.rsyncSshKey,
+                    LastSuccessfulBackupAt = bp.lastSuccessfulBackupAt.HasValue
+                        ? DateTime.SpecifyKind(bp.lastSuccessfulBackupAt.Value, DateTimeKind.Utc)
+                        : null,
                     AgentId = bp.agent?.id,
                     AgentName = bp.agent?.name
                 }).ToList()
@@ -287,6 +290,9 @@ public class BackupRestoreController : ControllerBase
                                 RsyncUser = match.rsyncUser,
                                 RsyncPort = match.rsyncPort,
                                 RsyncSshKey = match.rsyncSshKey,
+                                LastSuccessfulBackupAt = match.lastSuccessfulBackupAt.HasValue
+                                    ? DateTime.SpecifyKind(match.lastSuccessfulBackupAt.Value, DateTimeKind.Utc)
+                                    : null,
                                 AgentId = match.agent?.id,
                                 AgentName = match.agent?.name
                             },
@@ -512,6 +518,7 @@ public class BackupRestoreController : ControllerBase
                             existingPlan.rsyncUser = targetAgent?.rsyncUser ?? impPlan.RsyncUser;
                             existingPlan.rsyncPort = targetAgent?.rsyncPort ?? impPlan.RsyncPort;
                             existingPlan.rsyncSshKey = targetAgent?.rsyncSshKey ?? impPlan.RsyncSshKey;
+                            existingPlan.lastSuccessfulBackupAt = impPlan.LastSuccessfulBackupAt ?? existingPlan.lastSuccessfulBackupAt;
                             existingPlan.agent = targetAgent ?? existingPlan.agent;
 
                             result.PlansUpdated++;
@@ -531,6 +538,7 @@ public class BackupRestoreController : ControllerBase
                                 rsyncUser = targetAgent?.rsyncUser ?? impPlan.RsyncUser,
                                 rsyncPort = targetAgent?.rsyncPort ?? impPlan.RsyncPort,
                                 rsyncSshKey = targetAgent?.rsyncSshKey ?? impPlan.RsyncSshKey,
+                                lastSuccessfulBackupAt = impPlan.LastSuccessfulBackupAt,
                                 agent = targetAgent
                             };
 
@@ -564,6 +572,7 @@ public class BackupRestoreController : ControllerBase
                             rsyncUser = targetAgent?.rsyncUser ?? impPlan.RsyncUser,
                             rsyncPort = targetAgent?.rsyncPort ?? impPlan.RsyncPort,
                             rsyncSshKey = targetAgent?.rsyncSshKey ?? impPlan.RsyncSshKey,
+                            lastSuccessfulBackupAt = impPlan.LastSuccessfulBackupAt,
                             agent = targetAgent
                         };
 

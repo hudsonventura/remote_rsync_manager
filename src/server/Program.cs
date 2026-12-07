@@ -243,6 +243,20 @@ using (var logContext = new LogDbContext(new DbContextOptionsBuilder<LogDbContex
             throw;
         }
     }
+
+    // Backfill lastSuccessfulBackupAt from historical execution logs for existing backup plans
+    try
+    {
+        using var dbContext = new DBContext(new DbContextOptionsBuilder<DBContext>()
+            .UseSqlite(ResolveDbPath(connectionString))
+            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning))
+            .Options);
+        await BackupExecutionStatusHelper.BackfillLastSuccessfulBackupsAsync(dbContext, logContext);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"Error backfilling lastSuccessfulBackupAt: {ex.Message}");
+    }
 }
 
 // Configure JWT Authentication - Get or create JWT configuration from database

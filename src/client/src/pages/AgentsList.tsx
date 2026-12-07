@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { Button } from "@/components/ui/button"
-import { Plus, Pencil, Trash2 } from "lucide-react"
+import { Plus, Pencil, Trash2, Database } from "lucide-react"
 import { apiGet, apiDelete } from "@/lib/api"
 import {
   AlertDialog,
@@ -160,22 +160,13 @@ export function AgentsList() {
                     key={agent.id}
                     className="border-b transition-colors hover:bg-muted/50"
                   >
-                    <td 
-                      className="p-4 align-middle font-medium cursor-pointer"
-                      onClick={() => navigate(`/agents/${agent.id}/backup-plans`)}
-                    >
+                    <td className="p-4 align-middle font-medium">
                       {agent.name}
                     </td>
-                    <td 
-                      className="p-4 align-middle text-sm text-muted-foreground cursor-pointer"
-                      onClick={() => navigate(`/agents/${agent.id}/backup-plans`)}
-                    >
+                    <td className="p-4 align-middle text-sm text-muted-foreground">
                       {agent.hostname}
                     </td>
-                    <td 
-                      className="p-4 align-middle text-sm text-muted-foreground font-mono cursor-pointer"
-                      onClick={() => navigate(`/agents/${agent.id}/backup-plans`)}
-                    >
+                    <td className="p-4 align-middle text-sm text-muted-foreground font-mono">
                       {agent.id}
                     </td>
                     <td className="p-4 align-middle">
@@ -183,10 +174,15 @@ export function AgentsList() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            navigate(`/agents/${agent.id}/edit`)
-                          }}
+                          onClick={() => navigate(`/agents/${agent.id}/backup-plans`)}
+                        >
+                          <Database className="h-4 w-4 mr-2" />
+                          Backup Plans
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigate(`/agents/${agent.id}/edit`)}
                         >
                           <Pencil className="h-4 w-4 mr-2" />
                           Edit

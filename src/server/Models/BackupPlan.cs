@@ -20,6 +20,8 @@ public class BackupPlan
     public int rsyncPort { get; set; } = 22;
     public string? rsyncSshKey { get; set; } // SSH private key content (not file path)
 
+    public DateTime? lastSuccessfulBackupAt { get; set; }
+
     // Legacy agent support (optional, for backward compatibility)
     public Agent? agent { get; set; }
 }

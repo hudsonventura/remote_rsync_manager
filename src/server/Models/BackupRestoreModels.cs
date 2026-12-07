@@ -49,6 +49,7 @@ public class ExportedBackupPlanDto
     public string? RsyncUser { get; set; }
     public int RsyncPort { get; set; } = 22;
     public string? RsyncSshKey { get; set; }
+    public DateTime? LastSuccessfulBackupAt { get; set; }
     public Guid? AgentId { get; set; }
     public string? AgentName { get; set; }
 }

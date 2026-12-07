@@ -98,6 +98,9 @@ namespace server.Migrations.DBContext
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("lastSuccessfulBackupAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("name")
                         .IsRequired()
                         .HasColumnType("TEXT");

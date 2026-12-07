@@ -45,6 +45,7 @@ interface ExportedBackupPlan {
   source: string
   destination: string
   active: boolean
+  lastSuccessfulBackupAt?: string | null
   agentId?: string
   agentName?: string
 }
@@ -764,6 +765,7 @@ export function BackupRestore() {
                           <div>Source: {conflict.existing.source}</div>
                           <div>Destination: {conflict.existing.destination}</div>
                           <div>Agent: {conflict.existing.agentName || "None"}</div>
+                          <div>Last Successful Backup: {conflict.existing.lastSuccessfulBackupAt || "Never"}</div>
                         </div>
 
                         <div className="rounded border bg-background p-2.5 space-y-1">
@@ -773,6 +775,7 @@ export function BackupRestore() {
                           <div>Source: {conflict.imported.source}</div>
                           <div>Destination: {conflict.imported.destination}</div>
                           <div>Agent: {conflict.imported.agentName || "None"}</div>
+                          <div>Last Successful Backup: {conflict.imported.lastSuccessfulBackupAt || "Never"}</div>
                         </div>
                       </div>
 

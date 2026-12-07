@@ -135,7 +135,10 @@ public class BackupPlanController : ControllerBase
                            Destination = bp.destination,
                            Active = bp.active,
                            AgentId = EF.Property<Guid?>(bp, "agentid"),
-                           AgentHostname = bp.rsyncHost
+                           AgentHostname = bp.rsyncHost,
+                           LastSuccessfulBackupAt = bp.lastSuccessfulBackupAt.HasValue
+                               ? DateTime.SpecifyKind(bp.lastSuccessfulBackupAt.Value, DateTimeKind.Utc)
+                               : null
                        };
 
             var response = await query.ToListAsync();
@@ -155,11 +158,18 @@ public class BackupPlanController : ControllerBase
     {
         try
         {
-            var backupPlan = await _context.BackupPlans.FindAsync(id);
+            var backupPlan = await _context.BackupPlans
+                .AsNoTracking()
+                .FirstOrDefaultAsync(bp => bp.id == id);
 
             if (backupPlan == null)
             {
                 return NotFound(new { message = "Backup plan not found" });
+            }
+
+            if (backupPlan.lastSuccessfulBackupAt.HasValue)
+            {
+                backupPlan.lastSuccessfulBackupAt = DateTime.SpecifyKind(backupPlan.lastSuccessfulBackupAt.Value, DateTimeKind.Utc);
             }
 
             return Ok(backupPlan);
@@ -258,8 +268,17 @@ public class BackupPlanController : ControllerBase
 
             // Get backup plans for the agent
             var backupPlans = await _context.BackupPlans
+                .AsNoTracking()
                 .Where(bp => EF.Property<Guid?>(bp, "agentid") == agentId)
                 .ToListAsync();
+
+            foreach (var bp in backupPlans)
+            {
+                if (bp.lastSuccessfulBackupAt.HasValue)
+                {
+                    bp.lastSuccessfulBackupAt = DateTime.SpecifyKind(bp.lastSuccessfulBackupAt.Value, DateTimeKind.Utc);
+                }
+            }
 
             return Ok(backupPlans);
         }

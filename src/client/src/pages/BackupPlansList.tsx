@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Plus, Pencil, Trash2, FileText } from "lucide-react"
 import { apiGet, apiDelete } from "@/lib/api"
 import { CronDescription } from "@/components/CronDescription"
+import { LastSuccessfulBackupInfo } from "@/components/LastSuccessfulBackupInfo"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,6 +27,7 @@ interface BackupPlan {
   active?: boolean
   agentId?: string
   agentHostname?: string
+  lastSuccessfulBackupAt?: string | null
 }
 
 export function BackupPlansList() {
@@ -194,6 +196,7 @@ export function BackupPlansList() {
                         <p className="text-sm truncate" title={plan.destination}>{plan.destination}</p>
                       </div>
                     </div>
+                    <LastSuccessfulBackupInfo dateTime={plan.lastSuccessfulBackupAt} />
                   </div>
                 </div>
                 <div className="flex gap-2 ml-4">

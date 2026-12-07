@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using server.Data;
 using server.Models;
+using server.Services;
 
 namespace server.Controllers;
 
@@ -49,7 +50,8 @@ public class BackupLogController : ControllerBase
                 })
                 .ToListAsync();
 
-            var finishedStatuses = await GetFinishedExecutionStatusesAsync(
+            var finishedStatuses = await BackupExecutionStatusHelper.GetFinishedExecutionStatusesAsync(
+                _logContext,
                 executions.Where(e => e.EndDateTime.HasValue).Select(e => e.Id));
 
             foreach (var exec in executions)
@@ -397,7 +399,7 @@ public class BackupLogController : ControllerBase
             // Determine status based on execution completion and finish log
             if (execution.endDateTime.HasValue)
             {
-                var finishedStatuses = await GetFinishedExecutionStatusesAsync(new[] { executionId });
+                var finishedStatuses = await BackupExecutionStatusHelper.GetFinishedExecutionStatusesAsync(_logContext, new[] { executionId });
                 if (finishedStatuses.TryGetValue(executionId, out var statusInfo))
                 {
                     stats.Status = statusInfo.Status;
@@ -634,7 +636,8 @@ public class BackupLogController : ControllerBase
 
             var backupPlanDict = backupPlans.ToDictionary(bp => bp.id, bp => bp.name);
 
-            var finishedStatuses = await GetFinishedExecutionStatusesAsync(
+            var finishedStatuses = await BackupExecutionStatusHelper.GetFinishedExecutionStatusesAsync(
+                _logContext,
                 executions.Where(e => e.endDateTime.HasValue).Select(e => e.id));
 
             // Map executions with backup plan names and resolved status
@@ -678,67 +681,6 @@ public class BackupLogController : ControllerBase
             _logger.LogError(ex, "Error retrieving all executions");
             return StatusCode(500, new { message = "An error occurred while retrieving executions", error = ex.Message });
         }
-    }
-
-    private async Task<Dictionary<Guid, (string Status, int ErrorCount)>> GetFinishedExecutionStatusesAsync(IEnumerable<Guid> finishedExecutionIds)
-    {
-        var ids = finishedExecutionIds.Distinct().ToList();
-        var result = new Dictionary<Guid, (string Status, int ErrorCount)>();
-        if (ids.Count == 0)
-        {
-            return result;
-        }
-
-        var relevantLogs = await _logContext.LogEntries
-            .Where(l => ids.Contains(l.executionId) &&
-                        (l.fileName == "rsync-finish" || l.action == "CopyError" || l.action == "DeleteError"))
-            .Select(l => new { l.executionId, l.fileName, l.action, l.reason, l.datetime })
-            .ToListAsync();
-
-        var grouped = relevantLogs.GroupBy(l => l.executionId).ToDictionary(g => g.Key, g => g.ToList());
-
-        foreach (var id in ids)
-        {
-            if (!grouped.TryGetValue(id, out var logsForExecution))
-            {
-                result[id] = ("Interrupted", 0);
-                continue;
-            }
-
-            var finishLog = logsForExecution
-                .Where(l => l.fileName == "rsync-finish")
-                .OrderByDescending(l => l.datetime)
-                .FirstOrDefault();
-
-            var errorCount = logsForExecution
-                .Count(l => l.fileName != "rsync-finish" && (l.action == "CopyError" || l.action == "DeleteError"));
-
-            var status = ResolveFinishedStatus(finishLog?.action, finishLog?.reason, errorCount);
-            result[id] = (status, errorCount);
-        }
-
-        return result;
-    }
-
-    private static string ResolveFinishedStatus(string? finishAction, string? finishReason, int errorCount)
-    {
-        if (string.IsNullOrEmpty(finishAction) || finishAction == "CopyError")
-        {
-            return "Interrupted";
-        }
-
-        var reason = finishReason ?? string.Empty;
-        if (reason.Contains("partial transfer", StringComparison.OrdinalIgnoreCase))
-        {
-            return "CompletedWithErrors";
-        }
-
-        if (reason.Contains("finished successfully", StringComparison.OrdinalIgnoreCase))
-        {
-            return errorCount > 0 ? "CompletedWithErrors" : "Completed";
-        }
-
-        return "Interrupted";
     }
 }
 

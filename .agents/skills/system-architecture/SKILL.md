@@ -82,14 +82,16 @@ description: >-
     │       ├── ExtensionExecutor.cs / ExtensionProcessTracker.cs / ProcessHelper.cs
     │       ├── NotificationService.cs / INotificationService.cs
     │       ├── TelegramService.cs / ITelegramService.cs
-    │       └── TerminalService.cs
+    │       ├── TerminalService.cs
+    │       └── BackupExecutionStatusHelper.cs
     └── client/src/
         ├── App.tsx                      # All React Router routes
         ├── lib/api.ts                   # Centralized fetch wrapper (Bearer JWT + 401 redirect)
+        ├── lib/useSelectedTimezone.ts   # Hook for selectedTimezone + timezoneChanged event
         ├── lib/utils.ts
         ├── components/
         │   ├── Layout.tsx, Sidebar.tsx, Notifications.tsx, Terminal.tsx
-        │   ├── ExecutionStatusBadge.tsx, SimulationResults.tsx
+        │   ├── ExecutionStatusBadge.tsx, SimulationResults.tsx, LastSuccessfulBackupInfo.tsx
         │   ├── FileBrowser.tsx, ServerFileBrowser.tsx
         │   ├── CronDescription.tsx, EnvironmentVariablesGrid.tsx
         │   ├── ThemeProvider.tsx, ThemeToggle.tsx, TimezoneSelector.tsx, login-form.tsx
@@ -114,7 +116,7 @@ Two SQLite databases prevent high-volume rsync log writes from locking applicati
 | :--- | :--- | :--- |
 | `Users` | `user` | `id`, `username` (unique), `email` (unique), `passwordHash`, `isAdmin`, `isActive`, `timezone`, `theme`, `securityStamp` |
 | `Agents` | `agent` | `id`, `name`, `hostname`, `token`, `rsyncUser`, `rsyncPort` (default 22), `rsyncSshKey` (protected via `ISecretProtectionService`) |
-| `BackupPlans` | `backup_plan` | `id`, `name`, `description`, `schedule`, `source`, `destination`, `active`, `rsyncHost`, `rsyncUser`, `rsyncPort`, `rsyncSshKey`, `Agent? agent` |
+| `BackupPlans` | `backup_plan` | `id`, `name`, `description`, `schedule`, `source`, `destination`, `active`, `rsyncHost`, `rsyncUser`, `rsyncPort`, `rsyncSshKey`, `lastSuccessfulBackupAt`, `Agent? agent` |
 | `Extensions` | `extension` | `id`, `name`, `description`, `command`, `schedule`, `active`, `folderPath`, `environmentVariables` (JSON), `lastRunAt`, `lastExitCode`, `lastStatus` |
 | `CertificateConfigs` | `certificate_config` | `id`, `certificatePath` (`data/server.pfx`), `certificatePassword` |
 | `JwtConfigs` | `jwt_config` | `id`, `secretKey` (auto-generated 64-byte), `issuer`, `audience` |
@@ -135,7 +137,7 @@ Two SQLite databases prevent high-volume rsync log writes from locking applicati
 
 1. **Startup & Security (`Program.cs`):**
    - Ensures `data/` exists; configures ASP.NET DataProtection keys in `data/keys` (`ApplicationName = "Remember"`).
-   - Auto-migrates both `DBContext` and `LogDbContext`.
+   - Auto-migrates both `DBContext` and `LogDbContext`, then runs `BackupExecutionStatusHelper.BackfillLastSuccessfulBackupsAsync` to populate `BackupPlan.lastSuccessfulBackupAt` from historical `logs.db` entries when null.
    - Auto-generates 2048-bit RSA self-signed cert in `data/server.pfx` (binds Kestrel HTTPS on `ASPNETCORE_HTTPS_PORT` or `5001`); reconciles path across environments.
    - Auto-generates 512-bit `JwtConfig` and seeds default admin (`admin` / `admin`) if missing.
    - Enforces `0600` file permissions on `server.pfx`, `server.db`, `logs.db` on Linux/macOS.
@@ -151,7 +153,7 @@ Two SQLite databases prevent high-volume rsync log writes from locking applicati
      - For real runs (`!isSimulation`), runs a dry-run pass first to count `totalFilesToProcess`.
      - Invokes `rsync` directly via `ProcessStartInfo.ArgumentList` (no shell injection): `--dry-run` (if simulation), `-avz --progress --delete --itemize-changes --stats`, `-e "ssh -i \"{key}\" -p {port} -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=\"{knownHostsPath}\""`, `--`, `{source}`, `{destination}`.
      - Captures stderr lines (`Permission denied`, `failed to open`, `opendir ... failed`, `rsync: [sender]`/`[receiver]`) into `LogEntry` (`CopyError`) and awaits all pending stderr DB writes before writing `rsync-finish` and `endDateTime`.
-     - Streams output to `LogDbContext` (`BackupExecution` + `LogEntry`), updates progress, sets `ExecutionResult.HasErrors`/`ExitCode`/`WarningMessage` on exit code `23` (partial transfer) or recorded transfer errors (dispatching a `⚠️ Backup Completed with Errors` Telegram notification instead of `✅`), and relies on `BackupLogController` to resolve execution status as `Completed`, `CompletedWithErrors`, `Interrupted`, or `Running` (plus `ErrorCount`) across both `/executions` lists and `/stats`.
+     - Streams output to `LogDbContext` (`BackupExecution` + `LogEntry`), updates progress, sets `ExecutionResult.HasErrors`/`ExitCode`/`WarningMessage` on exit code `23` (partial transfer) or recorded transfer errors (dispatching a `⚠️ Backup Completed with Errors` Telegram notification instead of `✅`), updates `BackupPlan.lastSuccessfulBackupAt` in `DBContext` when `!isSimulation && process.ExitCode == 0 && !result.HasErrors`, and relies on `BackupExecutionStatusHelper` / `BackupLogController` to resolve execution status as `Completed`, `CompletedWithErrors`, `Interrupted`, or `Running` (plus `ErrorCount`) across both `/executions` lists and `/stats`.
 
 3. **External Extensions (`ExtensionController`, `ExtensionRunner`, `ExtensionExecutor`):**
    - Upload `.zip` (max 100 MB) validated against path traversal (`Path.GetFullPath` prefix check) and extracted to `data/extensions/{id}/`.
@@ -175,7 +177,7 @@ Two SQLite databases prevent high-volume rsync log writes from locking applicati
 ### Backend Endpoints (all `[Authorize]` except `POST /login`)
 - **Auth (`AuthController`):** `POST /login`
 - **Dashboard (`DashboardController`):** `GET /api/dashboard/stats`
-- **Agents (`AgentController`, `/api/agent`):** `GET`, `GET /{id}`, `POST`, `PUT /{id}`, `DELETE /{id}`, `POST /validate`, `POST /{id}/validate`, `GET /{id}/ssh-key`, `GET /{id}/browse`
+- **Agents (`AgentController`, `/api/agent`):** `GET`, `GET /{id}`, `POST`, `PUT /{id}`, `DELETE /{id}`, `POST /validate`, `POST /{id}/validate` (accepts optional `RevalidateAgentRequest`; compares submitted SSH key against stored key and tests new key ephemerally without persisting until `PUT /{id}`), `GET /{id}/ssh-key`, `GET /{id}/browse`
 - **Backup Plans (`BackupPlanController`):** `GET/POST /api/backupplan`, `GET/PUT/DELETE /api/backupplan/{id}`, `GET /api/backupplan/agent/{agentId}`, `POST /api/backupplan/{id}/simulate`, `POST /api/backupplan/{id}/execute`
 - **Logs & Executions (`BackupLogController`):** `GET /api/backupplan/{id}/executions`, `GET /api/backupplan/{id}/logs`, `GET /api/backupplan/{id}/logs/summary`, `GET /api/backupplan/{id}/executions/{executionId}/stats`, `GET /api/logs`, `GET /api/executions`
 - **Extensions (`ExtensionController`, `/api/extension`):** `GET`, `GET /{id}`, `POST`, `PUT /{id}`, `DELETE /{id}`, `POST /{id}/toggle-active`, `POST /{id}/execute`, `GET /{id}/executions`, `GET /{id}/executions/{executionId}`, `POST /{id}/stop`, `POST /{id}/executions/{executionId}/stop`

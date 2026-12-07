@@ -666,6 +666,22 @@ public class BackupPlanExecutor
             else
             {
                 _logger.LogInformation("Backup completed successfully for backup plan {BackupPlanId}", backupPlan.id);
+
+                try
+                {
+                    using var dbScope = _serviceScopeFactory.CreateScope();
+                    var dbContext = dbScope.ServiceProvider.GetRequiredService<DBContext>();
+                    var planEntity = await dbContext.BackupPlans.FindAsync(backupPlan.id);
+                    if (planEntity != null)
+                    {
+                        planEntity.lastSuccessfulBackupAt = endTime;
+                        await dbContext.SaveChangesAsync();
+                    }
+                }
+                catch (Exception dbEx)
+                {
+                    _logger.LogWarning(dbEx, "Failed to update lastSuccessfulBackupAt for backup plan {BackupPlanId}", backupPlan.id);
+                }
             }
 
             using (var scope = _serviceScopeFactory.CreateScope())

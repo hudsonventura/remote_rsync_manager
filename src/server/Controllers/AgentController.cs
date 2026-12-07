@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Hosting;
 using server.Data;
@@ -122,7 +123,6 @@ public class AgentController : ControllerBase
     {
         try
         {
-            // Check if required fields are present
             if (string.IsNullOrWhiteSpace(request.Hostname) || !IsValidHostname(request.Hostname))
             {
                 return BadRequest(new { message = "Valid hostname or IP is required without command flags." });
@@ -133,153 +133,19 @@ public class AgentController : ControllerBase
                 return BadRequest(new { message = "Invalid rsync user." });
             }
 
-            // Check if SSH key is configured
             if (string.IsNullOrWhiteSpace(request.RsyncSshKey))
             {
                 return BadRequest(new { message = "SSH private key is required to validate the connection." });
             }
 
             int port = (request.RsyncPort > 0) ? request.RsyncPort : 22;
-            var targetHost = string.IsNullOrWhiteSpace(request.RsyncUser)
-                ? request.Hostname.Trim()
-                : $"{request.RsyncUser.Trim()}@{request.Hostname.Trim()}";
+            var rawSshKey = _secretProtection.Unprotect(request.RsyncSshKey.Trim()) ?? request.RsyncSshKey.Trim();
 
-            // Create temporary SSH key file
-            string? tempSshKeyFile = null;
-            try
-            {
-                var knownHostsFile = GetKnownHostsPath();
-                var unprotectKey = _secretProtection.Unprotect(request.RsyncSshKey) ?? request.RsyncSshKey;
-                tempSshKeyFile = CreateTempSshKeyFile(unprotectKey);
-
-                _logger.LogInformation("Validating SSH connection to {TargetHost}:{Port}", targetHost, port);
-
-                var processStartInfo = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "ssh",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                };
-
-                processStartInfo.ArgumentList.Add("-i");
-                processStartInfo.ArgumentList.Add(tempSshKeyFile);
-                processStartInfo.ArgumentList.Add("-p");
-                processStartInfo.ArgumentList.Add(port.ToString());
-                processStartInfo.ArgumentList.Add("-o");
-                processStartInfo.ArgumentList.Add("BatchMode=yes");
-                processStartInfo.ArgumentList.Add("-o");
-                processStartInfo.ArgumentList.Add("StrictHostKeyChecking=accept-new");
-                processStartInfo.ArgumentList.Add("-o");
-                processStartInfo.ArgumentList.Add($"UserKnownHostsFile={knownHostsFile}");
-                processStartInfo.ArgumentList.Add("-o");
-                processStartInfo.ArgumentList.Add("ConnectTimeout=10");
-                processStartInfo.ArgumentList.Add(targetHost);
-                processStartInfo.ArgumentList.Add("echo");
-                processStartInfo.ArgumentList.Add("SSH connection test successful");
-
-                using var process = System.Diagnostics.Process.Start(processStartInfo);
-                if (process == null)
-                {
-                    throw new InvalidOperationException("Failed to start SSH process");
-                }
-
-                var output = await process.StandardOutput.ReadToEndAsync();
-                var error = await process.StandardError.ReadToEndAsync();
-                await process.WaitForExitAsync();
-
-                if (process.ExitCode != 0)
-                {
-                    _logger.LogError("SSH connection validation failed with exit code {ExitCode}. Error: {Error}", process.ExitCode, error);
-                    
-                    // Provide more specific error messages
-                    string errorMessage;
-                    if (error.Contains("Permission denied") || error.Contains("publickey"))
-                    {
-                        errorMessage = "SSH authentication failed. Please verify that:\n" +
-                                     "- The SSH private key is correct\n" +
-                                     "- The corresponding public key is installed on the remote server\n" +
-                                     "- The SSH user has permission to access the server";
-                    }
-                    else if (error.Contains("Connection refused") || error.Contains("Connection timed out"))
-                    {
-                        errorMessage = $"SSH connection failed. Unable to connect to {request.Hostname.Trim()}:{port}.\n" +
-                                     "Please verify that:\n" +
-                                     "- The hostname and port are correct\n" +
-                                     "- The SSH service is running on the remote server\n" +
-                                     "- The server is reachable from this machine\n" +
-                                     "- Firewall rules allow SSH connections";
-                    }
-                    else if (error.Contains("Host key verification failed"))
-                    {
-                        errorMessage = "SSH host key verification failed. This is handled automatically, but if the problem persists, please check the server's host key.";
-                    }
-                    else if (error.Contains("No route to host") || error.Contains("Network is unreachable"))
-                    {
-                        errorMessage = $"Network error: Unable to reach {request.Hostname.Trim()}.\n" +
-                                     "Please verify that:\n" +
-                                     "- The hostname is correct\n" +
-                                     "- The server is online and reachable\n" +
-                                     "- Network connectivity is available";
-                    }
-                    else
-                    {
-                        errorMessage = $"SSH connection failed: {error.Trim()}\n" +
-                                     $"Exit code: {process.ExitCode}";
-                    }
-
-                    return StatusCode(503, new { message = errorMessage });
-                }
-
-                _logger.LogInformation("SSH connection validation successful to {Hostname}", request.Hostname.Trim());
-
-                return Ok(new { 
-                    message = $"SSH connection successful to {request.Hostname.Trim()}:{port}", 
-                    hostname = request.Hostname.Trim(),
-                    port = port,
-                    user = request.RsyncUser ?? "default",
-                    hasSshKey = true,
-                    rsyncUser = request.RsyncUser,
-                    rsyncPort = request.RsyncPort
-                });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error validating SSH connection");
-                
-                // Provide user-friendly error message
-                string errorMessage;
-                if (ex.Message.Contains("No such file or directory") || ex.Message.Contains("ssh: command not found"))
-                {
-                    errorMessage = "SSH client is not available on this system. Please install OpenSSH client.";
-                }
-                else if (ex.Message.Contains("Failed to start SSH process"))
-                {
-                    errorMessage = "Failed to start SSH process. Please ensure SSH client is properly installed and accessible.";
-                }
-                else
-                {
-                    errorMessage = $"Error testing SSH connection: {ex.Message}";
-                }
-
-                return StatusCode(500, new { message = errorMessage });
-            }
-            finally
-            {
-                // Clean up temporary SSH key file
-                if (!string.IsNullOrWhiteSpace(tempSshKeyFile) && System.IO.File.Exists(tempSshKeyFile))
-                {
-                    try
-                    {
-                        System.IO.File.Delete(tempSshKeyFile);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Failed to delete temporary SSH key file: {Path}", tempSshKeyFile);
-                    }
-                }
-            }
+            return await ExecuteSshValidationAsync(
+                request.Hostname.Trim(),
+                request.RsyncUser?.Trim(),
+                port,
+                rawSshKey);
         }
         catch (Exception ex)
         {
@@ -293,180 +159,263 @@ public class AgentController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
-    public async Task<IActionResult> ValidateAgent(Guid id)
+    public async Task<IActionResult> ValidateAgent(
+        Guid id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RevalidateAgentRequest? request = null)
     {
         try
         {
-            var agent = await _context.Agents.FindAsync(id);
+            var agent = await _context.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.id == id);
 
             if (agent == null)
             {
                 return NotFound(new { message = "Agent not found" });
             }
 
-            // Check if SSH key is configured
-            if (string.IsNullOrWhiteSpace(agent.rsyncSshKey))
-            {
-                return BadRequest(new { message = "Agent does not have SSH key configured. Please add an SSH private key to validate the connection." });
-            }
+            var hostname = !string.IsNullOrWhiteSpace(request?.Hostname)
+                ? request.Hostname.Trim()
+                : agent.hostname?.Trim();
 
-            // Check if required fields are present
-            if (string.IsNullOrWhiteSpace(agent.hostname) || !IsValidHostname(agent.hostname))
+            if (string.IsNullOrWhiteSpace(hostname) || !IsValidHostname(hostname))
             {
                 return BadRequest(new { message = "Valid agent hostname is required without command flags." });
             }
 
-            if (!IsValidUsername(agent.rsyncUser))
+            var rsyncUser = request?.Hostname != null
+                ? request.RsyncUser?.Trim()
+                : (request?.RsyncUser != null ? request.RsyncUser.Trim() : agent.rsyncUser?.Trim());
+
+            if (!IsValidUsername(rsyncUser))
             {
                 return BadRequest(new { message = "Invalid agent rsync user." });
             }
 
-            int port = (agent.rsyncPort > 0) ? agent.rsyncPort : 22;
-            var targetHost = string.IsNullOrWhiteSpace(agent.rsyncUser)
-                ? agent.hostname.Trim()
-                : $"{agent.rsyncUser.Trim()}@{agent.hostname.Trim()}";
+            int port = (request?.RsyncPort is > 0)
+                ? request.RsyncPort.Value
+                : (agent.rsyncPort > 0 ? agent.rsyncPort : 22);
 
-            // Create temporary SSH key file
-            string? tempSshKeyFile = null;
-            try
+            var storedProtectedKey = agent.rsyncSshKey;
+            var storedPlainKey = string.IsNullOrWhiteSpace(storedProtectedKey)
+                ? null
+                : (_secretProtection.Unprotect(storedProtectedKey) ?? storedProtectedKey);
+
+            string keyToValidate;
+            bool usingExistingKey;
+
+            if (request?.RsyncSshKey != null)
             {
-                var knownHostsFile = GetKnownHostsPath();
-                var unprotectKey = _secretProtection.Unprotect(agent.rsyncSshKey) ?? agent.rsyncSshKey;
-                tempSshKeyFile = CreateTempSshKeyFile(unprotectKey);
-
-                _logger.LogInformation("Validating SSH connection for agent {AgentId} to {TargetHost}:{Port}", id, targetHost, port);
-
-                var processStartInfo = new System.Diagnostics.ProcessStartInfo
+                var incomingKey = request.RsyncSshKey.Trim();
+                if (string.IsNullOrWhiteSpace(incomingKey))
                 {
-                    FileName = "ssh",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                };
-
-                processStartInfo.ArgumentList.Add("-i");
-                processStartInfo.ArgumentList.Add(tempSshKeyFile);
-                processStartInfo.ArgumentList.Add("-p");
-                processStartInfo.ArgumentList.Add(port.ToString());
-                processStartInfo.ArgumentList.Add("-o");
-                processStartInfo.ArgumentList.Add("BatchMode=yes");
-                processStartInfo.ArgumentList.Add("-o");
-                processStartInfo.ArgumentList.Add("StrictHostKeyChecking=accept-new");
-                processStartInfo.ArgumentList.Add("-o");
-                processStartInfo.ArgumentList.Add($"UserKnownHostsFile={knownHostsFile}");
-                processStartInfo.ArgumentList.Add("-o");
-                processStartInfo.ArgumentList.Add("ConnectTimeout=10");
-                processStartInfo.ArgumentList.Add(targetHost);
-                processStartInfo.ArgumentList.Add("echo");
-                processStartInfo.ArgumentList.Add("SSH connection test successful");
-
-                using var process = System.Diagnostics.Process.Start(processStartInfo);
-                if (process == null)
-                {
-                    throw new InvalidOperationException("Failed to start SSH process");
+                    return BadRequest(new { message = "SSH private key is required to validate the connection." });
                 }
 
-                var output = await process.StandardOutput.ReadToEndAsync();
-                var error = await process.StandardError.ReadToEndAsync();
-                await process.WaitForExitAsync();
+                var isSameProtectedKey = !string.IsNullOrWhiteSpace(storedProtectedKey) &&
+                    string.Equals(incomingKey, storedProtectedKey.Trim(), StringComparison.Ordinal);
 
-                if (process.ExitCode != 0)
+                var isSamePlainKey = !string.IsNullOrWhiteSpace(storedPlainKey) &&
+                    string.Equals(
+                        NormalizeSshKeyContent(incomingKey),
+                        NormalizeSshKeyContent(storedPlainKey),
+                        StringComparison.Ordinal);
+
+                if (isSameProtectedKey || isSamePlainKey)
                 {
-                    _logger.LogError("SSH connection validation failed with exit code {ExitCode}. Error: {Error}", process.ExitCode, error);
-                    
-                    // Provide more specific error messages
-                    string errorMessage;
-                    if (error.Contains("Permission denied") || error.Contains("publickey"))
-                    {
-                        errorMessage = "SSH authentication failed. Please verify that:\n" +
-                                     "- The SSH private key is correct\n" +
-                                     "- The corresponding public key is installed on the remote server\n" +
-                                     "- The SSH user has permission to access the server";
-                    }
-                    else if (error.Contains("Connection refused") || error.Contains("Connection timed out"))
-                    {
-                        errorMessage = $"SSH connection failed. Unable to connect to {agent.hostname}:{port}.\n" +
-                                     "Please verify that:\n" +
-                                     "- The hostname and port are correct\n" +
-                                     "- The SSH service is running on the remote server\n" +
-                                     "- The server is reachable from this machine\n" +
-                                     "- Firewall rules allow SSH connections";
-                    }
-                    else if (error.Contains("Host key verification failed"))
-                    {
-                        errorMessage = "SSH host key verification failed. This is handled automatically, but if the problem persists, please check the server's host key.";
-                    }
-                    else if (error.Contains("No route to host") || error.Contains("Network is unreachable"))
-                    {
-                        errorMessage = $"Network error: Unable to reach {agent.hostname}.\n" +
-                                     "Please verify that:\n" +
-                                     "- The hostname is correct\n" +
-                                     "- The server is online and reachable\n" +
-                                     "- Network connectivity is available";
-                    }
-                    else
-                    {
-                        errorMessage = $"SSH connection failed: {error.Trim()}\n" +
-                                     $"Exit code: {process.ExitCode}";
-                    }
-
-                    return StatusCode(503, new { message = errorMessage });
-                }
-
-                _logger.LogInformation("SSH connection validation successful for agent {AgentId} to {Hostname}", id, agent.hostname);
-
-                return Ok(new { 
-                    message = $"SSH connection successful to {agent.hostname}:{port}", 
-                    hostname = agent.hostname,
-                    port = port,
-                    user = agent.rsyncUser ?? "default",
-                    hasSshKey = true,
-                    rsyncUser = agent.rsyncUser,
-                    rsyncPort = agent.rsyncPort
-                });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error validating SSH connection for agent {AgentId}", id);
-                
-                // Provide user-friendly error message
-                string errorMessage;
-                if (ex.Message.Contains("No such file or directory") || ex.Message.Contains("ssh: command not found"))
-                {
-                    errorMessage = "SSH client is not available on this system. Please install OpenSSH client.";
-                }
-                else if (ex.Message.Contains("Failed to start SSH process"))
-                {
-                    errorMessage = "Failed to start SSH process. Please ensure SSH client is properly installed and accessible.";
+                    keyToValidate = storedPlainKey!;
+                    usingExistingKey = true;
                 }
                 else
                 {
-                    errorMessage = $"Error testing SSH connection: {ex.Message}";
+                    keyToValidate = _secretProtection.Unprotect(incomingKey) ?? incomingKey;
+                    usingExistingKey = false;
+                }
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(storedPlainKey))
+                {
+                    return BadRequest(new { message = "Agent does not have SSH key configured. Please add an SSH private key to validate the connection." });
                 }
 
-                return StatusCode(500, new { message = errorMessage });
+                keyToValidate = storedPlainKey;
+                usingExistingKey = true;
             }
-            finally
-            {
-                // Clean up temporary SSH key file
-                if (!string.IsNullOrWhiteSpace(tempSshKeyFile) && System.IO.File.Exists(tempSshKeyFile))
-                {
-                    try
-                    {
-                        System.IO.File.Delete(tempSshKeyFile);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Failed to delete temporary SSH key file: {Path}", tempSshKeyFile);
-                    }
-                }
-            }
+
+            return await ExecuteSshValidationAsync(
+                hostname,
+                rsyncUser,
+                port,
+                keyToValidate,
+                agentId: id,
+                usingExistingKey: usingExistingKey);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error validating agent {AgentId}", id);
             return StatusCode(500, new { message = $"An error occurred while validating the agent: {ex.Message}" });
+        }
+    }
+
+    private async Task<IActionResult> ExecuteSshValidationAsync(
+        string hostname,
+        string? rsyncUser,
+        int port,
+        string rawSshKey,
+        Guid? agentId = null,
+        bool? usingExistingKey = null)
+    {
+        var targetHost = string.IsNullOrWhiteSpace(rsyncUser)
+            ? hostname
+            : $"{rsyncUser}@{hostname}";
+
+        string? tempSshKeyFile = null;
+        try
+        {
+            var knownHostsFile = GetKnownHostsPath();
+            tempSshKeyFile = CreateTempSshKeyFile(rawSshKey);
+
+            if (agentId.HasValue)
+            {
+                _logger.LogInformation(
+                    "Validating SSH connection for agent {AgentId} to {TargetHost}:{Port} (usingExistingKey: {UsingExistingKey})",
+                    agentId.Value, targetHost, port, usingExistingKey);
+            }
+            else
+            {
+                _logger.LogInformation("Validating SSH connection to {TargetHost}:{Port}", targetHost, port);
+            }
+
+            var processStartInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "ssh",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+
+            processStartInfo.ArgumentList.Add("-i");
+            processStartInfo.ArgumentList.Add(tempSshKeyFile);
+            processStartInfo.ArgumentList.Add("-p");
+            processStartInfo.ArgumentList.Add(port.ToString());
+            processStartInfo.ArgumentList.Add("-o");
+            processStartInfo.ArgumentList.Add("BatchMode=yes");
+            processStartInfo.ArgumentList.Add("-o");
+            processStartInfo.ArgumentList.Add("StrictHostKeyChecking=accept-new");
+            processStartInfo.ArgumentList.Add("-o");
+            processStartInfo.ArgumentList.Add($"UserKnownHostsFile={knownHostsFile}");
+            processStartInfo.ArgumentList.Add("-o");
+            processStartInfo.ArgumentList.Add("ConnectTimeout=10");
+            processStartInfo.ArgumentList.Add(targetHost);
+            processStartInfo.ArgumentList.Add("echo");
+            processStartInfo.ArgumentList.Add("SSH connection test successful");
+
+            using var process = System.Diagnostics.Process.Start(processStartInfo);
+            if (process == null)
+            {
+                throw new InvalidOperationException("Failed to start SSH process");
+            }
+
+            var output = await process.StandardOutput.ReadToEndAsync();
+            var error = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+
+            if (process.ExitCode != 0)
+            {
+                _logger.LogError("SSH connection validation failed with exit code {ExitCode}. Error: {Error}", process.ExitCode, error);
+
+                string errorMessage;
+                if (error.Contains("Permission denied") || error.Contains("publickey"))
+                {
+                    errorMessage = "SSH authentication failed. Please verify that:\n" +
+                                 "- The SSH private key is correct\n" +
+                                 "- The corresponding public key is installed on the remote server\n" +
+                                 "- The SSH user has permission to access the server";
+                }
+                else if (error.Contains("Connection refused") || error.Contains("Connection timed out"))
+                {
+                    errorMessage = $"SSH connection failed. Unable to connect to {hostname}:{port}.\n" +
+                                 "Please verify that:\n" +
+                                 "- The hostname and port are correct\n" +
+                                 "- The SSH service is running on the remote server\n" +
+                                 "- The server is reachable from this machine\n" +
+                                 "- Firewall rules allow SSH connections";
+                }
+                else if (error.Contains("Host key verification failed"))
+                {
+                    errorMessage = "SSH host key verification failed. This is handled automatically, but if the problem persists, please check the server's host key.";
+                }
+                else if (error.Contains("No route to host") || error.Contains("Network is unreachable"))
+                {
+                    errorMessage = $"Network error: Unable to reach {hostname}.\n" +
+                                 "Please verify that:\n" +
+                                 "- The hostname is correct\n" +
+                                 "- The server is online and reachable\n" +
+                                 "- Network connectivity is available";
+                }
+                else
+                {
+                    errorMessage = $"SSH connection failed: {error.Trim()}\n" +
+                                 $"Exit code: {process.ExitCode}";
+                }
+
+                return StatusCode(503, new { message = errorMessage });
+            }
+
+            if (agentId.HasValue)
+            {
+                _logger.LogInformation("SSH connection validation successful for agent {AgentId} to {Hostname}", agentId.Value, hostname);
+            }
+            else
+            {
+                _logger.LogInformation("SSH connection validation successful to {Hostname}", hostname);
+            }
+
+            return Ok(new
+            {
+                message = $"SSH connection successful to {hostname}:{port}",
+                hostname = hostname,
+                port = port,
+                user = rsyncUser ?? "default",
+                hasSshKey = true,
+                rsyncUser = rsyncUser,
+                rsyncPort = port,
+                usingExistingKey = usingExistingKey
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error validating SSH connection");
+
+            string errorMessage;
+            if (ex.Message.Contains("No such file or directory") || ex.Message.Contains("ssh: command not found"))
+            {
+                errorMessage = "SSH client is not available on this system. Please install OpenSSH client.";
+            }
+            else if (ex.Message.Contains("Failed to start SSH process"))
+            {
+                errorMessage = "Failed to start SSH process. Please ensure SSH client is properly installed and accessible.";
+            }
+            else
+            {
+                errorMessage = $"Error testing SSH connection: {ex.Message}";
+            }
+
+            return StatusCode(500, new { message = errorMessage });
+        }
+        finally
+        {
+            if (!string.IsNullOrWhiteSpace(tempSshKeyFile) && System.IO.File.Exists(tempSshKeyFile))
+            {
+                try
+                {
+                    System.IO.File.Delete(tempSshKeyFile);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to delete temporary SSH key file: {Path}", tempSshKeyFile);
+                }
+            }
         }
     }
 
@@ -1009,6 +958,14 @@ public class AgentController : ControllerBase
         public string Hostname { get; set; } = string.Empty;
         public string? RsyncUser { get; set; }
         public int RsyncPort { get; set; } = 22;
+        public string? RsyncSshKey { get; set; }
+    }
+
+    public class RevalidateAgentRequest
+    {
+        public string? Hostname { get; set; }
+        public string? RsyncUser { get; set; }
+        public int? RsyncPort { get; set; }
         public string? RsyncSshKey { get; set; }
     }
 }

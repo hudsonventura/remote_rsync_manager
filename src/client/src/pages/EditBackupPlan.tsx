@@ -8,6 +8,7 @@ import { apiGet, apiPut, apiDelete, apiPost } from "@/lib/api"
 import { FileBrowser } from "@/components/FileBrowser"
 import { ServerFileBrowser } from "@/components/ServerFileBrowser"
 import { CronDescription } from "@/components/CronDescription"
+import { LastSuccessfulBackupInfo } from "@/components/LastSuccessfulBackupInfo"
 import { SimulationResults } from "@/components/SimulationResults"
 import {
   AlertDialog,
@@ -30,6 +31,7 @@ interface BackupPlan {
   destination: string
   active?: boolean
   agentid?: string
+  lastSuccessfulBackupAt?: string | null
 }
 
 interface Agent {
@@ -52,6 +54,7 @@ export function EditBackupPlan() {
   const [source, setSource] = useState("")
   const [destination, setDestination] = useState("")
   const [active, setActive] = useState(true)
+  const [lastSuccessfulBackupAt, setLastSuccessfulBackupAt] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isLoadingData, setIsLoadingData] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -89,6 +92,7 @@ export function EditBackupPlan() {
         setSource(planData.source)
         setDestination(planData.destination)
         setActive(planData.active ?? false)
+        setLastSuccessfulBackupAt(planData.lastSuccessfulBackupAt ?? null)
 
         // Fetch agent if agentId is provided or from plan
         const agentIdToFetch = agentId || planData.agentid
@@ -418,6 +422,10 @@ export function EditBackupPlan() {
             <p className="text-sm text-muted-foreground">
               Only active backup plans will be executed according to their schedule
             </p>
+          </div>
+
+          <div className="rounded-md bg-muted/50 p-3">
+            <LastSuccessfulBackupInfo dateTime={lastSuccessfulBackupAt} />
           </div>
 
               <div className="flex gap-4">

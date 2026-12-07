@@ -141,6 +141,18 @@ cat ~/.ssh/remote_rsync_manager`
       return
     }
 
+    if (!hostname.trim()) {
+      setValidationError("Hostname is required to validate the connection")
+      setValidationMessage(null)
+      return
+    }
+
+    if (!rsyncSshKey.trim()) {
+      setValidationError("SSH private key is required to validate the connection")
+      setValidationMessage(null)
+      return
+    }
+
     setIsValidating(true)
     setValidationMessage(null)
     setValidationError(null)
@@ -159,11 +171,21 @@ cat ~/.ssh/remote_rsync_manager`
         hasSshKey?: boolean;
         rsyncUser?: string;
         rsyncPort?: number;
+        usingExistingKey?: boolean;
       }>(
-        `/api/agent/${id}/validate`
+        `/api/agent/${id}/validate`,
+        {
+          hostname: hostname.trim(),
+          rsyncUser: rsyncUser.trim() || null,
+          rsyncPort: rsyncPort ? parseInt(rsyncPort, 10) || 22 : 22,
+          rsyncSshKey: rsyncSshKey.trim(),
+        }
       )
       
-      setValidationMessage(`✓ ${result.message}`)
+      const keyStatusNote = result.usingExistingKey === false
+        ? " (using new key — click Save Changes to persist)"
+        : ""
+      setValidationMessage(`✓ ${result.message}${keyStatusNote}`)
       setValidationError(null)
     } catch (err: any) {
       if (err instanceof TypeError && err.message === "Failed to fetch") {
