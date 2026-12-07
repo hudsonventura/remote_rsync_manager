@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useCallback } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -101,9 +101,6 @@ function formatExecutionDateTime(dateTime: string, timezone: string = "UTC"): st
 }
 
 export function BackupLogs() {
-  // Sleep for 1 second
-  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
   const navigate = useNavigate()
   const { planId, executionId } = useParams<{ planId: string; executionId?: string }>()
   const [backupPlan, setBackupPlan] = useState<BackupPlan | null>(null)
@@ -208,95 +205,104 @@ export function BackupLogs() {
   }, [planId, executionId, navigate])
 
   // Fetch logs for specific execution
-  useEffect(() => {
-    const fetchLogs = async () => {
-      if (!planId || !executionId) {
+  const fetchLogs = useCallback(async (silent: boolean = false) => {
+    if (!planId || !executionId) {
+      return
+    }
+
+    if (!silent) {
+      setIsLoading(true)
+    }
+    setError(null)
+
+    try {
+      const token = sessionStorage.getItem("token")
+      if (!token) {
+        navigate("/login")
         return
       }
 
-      setIsLoading(true)
-      setError(null)
-
+      // Fetch backup plan name and lastSuccessfulBackupAt
       try {
-        const token = sessionStorage.getItem("token")
-        if (!token) {
-          navigate("/login")
-          return
-        }
+        const planData: BackupPlan = await apiGet<BackupPlan>(`/api/backupplan/${planId}`)
+        setBackupPlan(planData)
+      } catch {
+        // If plan fetch fails, continue without name
+      }
 
-        // Fetch backup plan name
-        try {
-          const planData: BackupPlan = await apiGet<BackupPlan>(`/api/backupplan/${planId}`)
-          setBackupPlan(planData)
-        } catch {
-          // If plan fetch fails, continue without name
-        }
+      // Build query parameters
+      const params = new URLSearchParams({
+        executionId: executionId,
+        page: page.toString(),
+        pageSize: pageSize.toString(),
+        sortBy: sortBy,
+        sortOrder: sortOrder,
+      })
 
-        // Build query parameters
-        const params = new URLSearchParams({
-          executionId: executionId,
-          page: page.toString(),
-          pageSize: pageSize.toString(),
-          sortBy: sortBy,
-          sortOrder: sortOrder,
-        })
+      if (filters.action && filters.action !== "All") {
+        params.append("action", filters.action)
+      }
+      if (filters.fileName) {
+        params.append("fileName", filters.fileName)
+      }
+      if (filters.minSize) {
+        params.append("minSize", filters.minSize)
+      }
+      if (filters.maxSize) {
+        params.append("maxSize", filters.maxSize)
+      }
+      if (filters.fromDate) {
+        params.append("fromDate", new Date(filters.fromDate).toISOString())
+      }
+      if (filters.toDate) {
+        // Add time to end of day
+        const toDate = new Date(filters.toDate)
+        toDate.setHours(23, 59, 59, 999)
+        params.append("toDate", toDate.toISOString())
+      }
 
-        if (filters.action && filters.action !== "All") {
-          params.append("action", filters.action)
-        }
-        if (filters.fileName) {
-          params.append("fileName", filters.fileName)
-        }
-        if (filters.minSize) {
-          params.append("minSize", filters.minSize)
-        }
-        if (filters.maxSize) {
-          params.append("maxSize", filters.maxSize)
-        }
-        if (filters.fromDate) {
-          params.append("fromDate", new Date(filters.fromDate).toISOString())
-        }
-        if (filters.toDate) {
-          // Add time to end of day
-          const toDate = new Date(filters.toDate)
-          toDate.setHours(23, 59, 59, 999)
-          params.append("toDate", toDate.toISOString())
-        }
-
-        // Fetch logs
-        const logsData: LogsResponse = await apiGet<LogsResponse>(
-          `/api/backupplan/${planId}/logs?${params.toString()}`
-        )
-        // Filter out internal system logs (rsync-stats, rsync-transfer-speed, rsync-error) from display
-        const filteredLogs = logsData.logs.filter(
-          (log) => log.fileName !== "rsync-stats" && 
-                   log.fileName !== "rsync-transfer-speed" && 
-                   log.fileName !== "rsync-error"
-        )
-        setLogs(filteredLogs)
-        setTotalPages(logsData.totalPages)
-        setTotalCount(logsData.totalCount)
-      } catch (err) {
+      // Fetch logs
+      const logsData: LogsResponse = await apiGet<LogsResponse>(
+        `/api/backupplan/${planId}/logs?${params.toString()}`
+      )
+      // Filter out internal system logs (rsync-stats, rsync-transfer-speed, rsync-error) from display
+      const filteredLogs = logsData.logs.filter(
+        (log) => log.fileName !== "rsync-stats" && 
+                 log.fileName !== "rsync-transfer-speed" && 
+                 log.fileName !== "rsync-error"
+      )
+      setLogs(filteredLogs)
+      setTotalPages(logsData.totalPages)
+      setTotalCount(logsData.totalCount)
+    } catch (err) {
+      if (!silent) {
         if (err instanceof TypeError && err.message === "Failed to fetch") {
           setError("Unable to connect to the server. Please make sure the backend is running.")
         } else {
           setError(err instanceof Error ? err.message : "An error occurred while fetching logs")
         }
-      } finally {
+      }
+    } finally {
+      if (!silent) {
         setIsLoading(false)
       }
     }
-
-    fetchLogs()
   }, [planId, executionId, page, filters, sortBy, sortOrder, pageSize, navigate])
 
-  // Fetch execution stats
   useEffect(() => {
-    const fetchExecutionStats = async () => {
-      if (!planId || !executionId) {
-        return
-      }
+    fetchLogs(false)
+  }, [fetchLogs])
 
+  // Fetch and poll execution stats & live logs while execution is running
+  useEffect(() => {
+    if (!planId || !executionId) {
+      return
+    }
+
+    let isCancelled = false
+    let intervalId: ReturnType<typeof setInterval> | null = null
+
+    const fetchExecutionStats = async () => {
       try {
         const token = sessionStorage.getItem("token")
         if (!token) {
@@ -307,26 +313,39 @@ export function BackupLogs() {
         const statsData: ExecutionStats = await apiGet<ExecutionStats>(
           `/api/backupplan/${planId}/executions/${executionId}/stats`
         )
-        // Sleep for 1 second
-        await sleep(1000);
+        if (isCancelled) return
+
         setExecutionStats(statsData)
+
+        if (isTerminalExecutionStatus(statsData.status)) {
+          if (intervalId) {
+            clearInterval(intervalId)
+            intervalId = null
+          }
+          // Refresh logs and plan metadata once more on completion
+          fetchLogs(true)
+        } else {
+          // Keep log table updated while backup is running
+          fetchLogs(true)
+        }
       } catch (err) {
         console.error("Error fetching execution stats:", err)
-        // Don't show error to user for stats, just log it
       }
     }
 
     fetchExecutionStats()
 
-    // Auto-refresh stats if execution is not in a terminal state
-    const interval = setInterval(() => {
-      if (executionStats && !isTerminalExecutionStatus(executionStats.status)) {
-        fetchExecutionStats()
-      }
-    }, 3000) // Refresh every 3 seconds
+    intervalId = setInterval(() => {
+      fetchExecutionStats()
+    }, 3000)
 
-    return () => clearInterval(interval)
-  }, [planId, executionId, navigate, executionStats])
+    return () => {
+      isCancelled = true
+      if (intervalId) {
+        clearInterval(intervalId)
+      }
+    }
+  }, [planId, executionId, navigate, fetchLogs])
 
   // Debounce filename filter - wait 500ms after user stops typing
   useEffect(() => {

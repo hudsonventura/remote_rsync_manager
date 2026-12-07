@@ -40,31 +40,25 @@ cd remote_rsync_manager
 ```
 
 2. **Configure custom storage volumes (Optional):**  
-To map your storage directories (such as ZFS pools or external disks) into the container, you can create a `docker-compose-override.yml` file. An example file `docker-compose-override.example.yml` is provided:
-```bash
-cp docker-compose-override.example.yml docker-compose-override.yml
-```
-
-Edit `docker-compose-override.yml` to specify any volumes you wish to mount:
+To map your storage directories (such as ZFS pools or external disks) into the container, edit the `volumes` section directly in `docker-compose.yml` (keeping `./data/:/app/data/` and mapping your host directories under `/host/`):
 ```yaml
 services:
   server:
     volumes:
-      - /mnt/Documents:/host/documents
-      - /mnt/Downloads:/host/downloads
-      - /mnt/Onedrive:/host/onedrive
+      - /your/files:/host/
+
 ```
 
 3. **Start the system:**  
-Use the provided helper script, which automatically detects and loads your `docker-compose-override.yml` file:
+Run Docker Compose to build and start the container:
 ```bash
-sudo chmod +x ./docker-compose-up.sh && ./docker-compose-up.sh
+sudo docker compose up -d
 ```
 
 4. **Stop the system:**  
-To stop the server containers cleanly, run:
+To stop the server container cleanly, run:
 ```bash
-sudo ./docker-compose-down.sh
+sudo docker compose down
 ```
 
 

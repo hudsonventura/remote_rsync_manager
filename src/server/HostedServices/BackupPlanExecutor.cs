@@ -29,7 +29,7 @@ public class BackupPlanExecutor
         _secretProtection = secretProtection;
     }
 
-    public async Task<ExecutionResult> ExecuteBackupPlanAsync(BackupPlan backupPlan, bool isAutomatic = true, bool isSimulation = false)
+    public async Task<ExecutionResult> ExecuteBackupPlanAsync(BackupPlan backupPlan, bool isAutomatic = true, bool isSimulation = false, Guid? preassignedExecutionId = null)
     {
         Agent? agent = backupPlan.agent;
 
@@ -46,7 +46,7 @@ public class BackupPlanExecutor
         }
         var sshKeyPath = Path.Combine(Path.GetTempPath(), $"ssh_key_{Guid.NewGuid()}");
         var result = new ExecutionResult();
-        Guid executionId = Guid.NewGuid(); // Declare outside try block so it's accessible in catch block
+        Guid executionId = preassignedExecutionId ?? Guid.NewGuid(); // Declare outside try block so it's accessible in catch block
 
         using (var scope = _serviceScopeFactory.CreateScope())
         {
@@ -109,21 +109,29 @@ public class BackupPlanExecutor
             {
                 _logger.LogInformation("Running dry-run to analyze files for backup plan {BackupPlanId}", backupPlan.id);
                 
-                // Create backup execution for dry-run phase
+                // Create backup execution for dry-run phase (or reuse preassigned record)
                 using (var logScope = _serviceScopeFactory.CreateScope())
                 {
                     var logContext = logScope.ServiceProvider.GetRequiredService<LogDbContext>();
                     
-                    var backupExecution = new BackupExecution
+                    var existingExecution = await logContext.BackupExecutions.FindAsync(executionId);
+                    if (existingExecution == null)
                     {
-                        id = executionId,
-                        backupPlanId = backupPlan.id,
-                        name = $"{backupPlan.name} - Execution",
-                        startDateTime = startTime,
-                        isAutomatic = isAutomatic,
-                        isSimulation = false
-                    };
-                    logContext.BackupExecutions.Add(backupExecution);
+                        var backupExecution = new BackupExecution
+                        {
+                            id = executionId,
+                            backupPlanId = backupPlan.id,
+                            name = $"{backupPlan.name} - Execution",
+                            startDateTime = startTime,
+                            isAutomatic = isAutomatic,
+                            isSimulation = false
+                        };
+                        logContext.BackupExecutions.Add(backupExecution);
+                    }
+                    else
+                    {
+                        existingExecution.startDateTime = startTime;
+                    }
                     
                     // Log dry-run start
                     var dryRunStartLog = new LogEntry

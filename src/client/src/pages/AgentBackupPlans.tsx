@@ -46,7 +46,6 @@ export function AgentBackupPlans() {
   const [executingPlanId, setExecutingPlanId] = useState<string | null>(null)
   const [showSimulation, setShowSimulation] = useState(false)
   const [simulationResult, setSimulationResult] = useState<any>(null)
-  const [executionMessages, setExecutionMessages] = useState<Record<string, string>>({})
 
   useEffect(() => {
     const fetchData = async () => {
@@ -145,20 +144,18 @@ export function AgentBackupPlans() {
         return
       }
 
-      await apiPost(`/api/backupplan/${planId}/execute`, {})
-      setExecutionMessages(prev => ({
-        ...prev,
-        [planId]: "Backup plan execution started. The backup will run in the background."
-      }))
-      
-      // Clear the message after 5 seconds
-      setTimeout(() => {
-        setExecutionMessages(prev => {
-          const newMessages = { ...prev }
-          delete newMessages[planId]
-          return newMessages
-        })
-      }, 5000)
+      const response = await apiPost<{
+        message: string
+        backupPlanId?: string
+        executionId?: string
+      }>(`/api/backupplan/${planId}/execute`, {})
+
+      if (response?.executionId) {
+        navigate(`/backup-plans/${planId}/logs/${response.executionId}`)
+        return
+      }
+
+      navigate(`/backup-plans/${planId}/logs`)
     } catch (err) {
       if (err instanceof TypeError && err.message === "Failed to fetch") {
         setError("Unable to connect to the server. Please make sure the backend is running.")
@@ -221,12 +218,6 @@ export function AgentBackupPlans() {
           {error}
         </div>
       )}
-
-      {Object.entries(executionMessages).map(([planId, message]) => (
-        <div key={planId} className="rounded-md bg-green-500/15 p-3 text-sm text-green-600 dark:text-green-400">
-          {message}
-        </div>
-      ))}
 
       {!error && backupPlans.length === 0 && (
         <div className="rounded-lg border bg-card p-6 shadow-sm">

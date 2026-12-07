@@ -64,7 +64,6 @@ export function EditBackupPlan() {
   const [simulationResult, setSimulationResult] = useState<any>(null)
   const [isSimulating, setIsSimulating] = useState(false)
   const [isExecuting, setIsExecuting] = useState(false)
-  const [executionMessage, setExecutionMessage] = useState<string | null>(null)
 
   useEffect(() => {
     const fetchData = async () => {
@@ -229,7 +228,6 @@ export function EditBackupPlan() {
 
     setIsExecuting(true)
     setError(null)
-    setExecutionMessage(null)
 
     try {
       const token = sessionStorage.getItem("token")
@@ -238,13 +236,18 @@ export function EditBackupPlan() {
         return
       }
 
-      await apiPost(`/api/backupplan/${planId}/execute`, {})
-      setExecutionMessage("Backup plan execution started. The backup will run in the background.")
-      
-      // Clear the message after 5 seconds
-      setTimeout(() => {
-        setExecutionMessage(null)
-      }, 5000)
+      const response = await apiPost<{
+        message: string
+        backupPlanId?: string
+        executionId?: string
+      }>(`/api/backupplan/${planId}/execute`, {})
+
+      if (response?.executionId) {
+        navigate(`/backup-plans/${planId}/logs/${response.executionId}`)
+        return
+      }
+
+      navigate(`/backup-plans/${planId}/logs`)
     } catch (err) {
       if (err instanceof TypeError && err.message === "Failed to fetch") {
         setError("Unable to connect to the server. Please make sure the backend is running.")
@@ -294,12 +297,6 @@ export function EditBackupPlan() {
       {error && (
         <div className="rounded-md bg-destructive/15 p-3 text-sm text-destructive">
           {error}
-        </div>
-      )}
-
-      {executionMessage && (
-        <div className="rounded-md bg-green-500/15 p-3 text-sm text-green-600 dark:text-green-400">
-          {executionMessage}
         </div>
       )}
 

@@ -43,7 +43,7 @@ A modern web-based graphical interface and orchestrator for centralizing remote 
 
 ### Containerization & Deployment
 - **Docker:** Multi-stage build (`Dockerfile`) publishing .NET server + Vite client static assets to `/app/wwwroot`.
-- **Orchestration:** `docker-compose.yml` with host volume mounts (`./data` and `/path/your/files/:/host/`).
+- **Orchestration:** `docker-compose.yml` with host volume mounts (`./data/:/app/data/` and `/your/files:/host/`).
 - **Entrypoint:** `entrypoint.sh` supporting both production serving and client dev mode (`CLIENT_DEV_MODE=true`).
 
 ---
@@ -207,16 +207,20 @@ A modern web-based graphical interface and orchestrator for centralizing remote 
   ```
 
 ### Docker
-- **Start services (with optional override support):**
+- **Start services:**
   ```bash
-  ./docker-compose-up.sh
+  docker compose up -d
+  ```
+- **Rebuild and start services:**
+  ```bash
+  docker compose up -d --build
   ```
 - **Stop services:**
   ```bash
-  ./docker-compose-down.sh
+  docker compose down
   ```
 - **Custom storage volumes:**
-  Copy `docker-compose-override.example.yml` to `docker-compose-override.yml` to add custom volume mounts (mapped under `/host/`).
+  Configure custom volume mounts directly under `services.server.volumes` in `docker-compose.yml` (mapped under `/host/`).
 - **Follow logs:**
   ```bash
   docker compose logs -f

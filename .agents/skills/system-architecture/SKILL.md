@@ -24,7 +24,7 @@ description: >-
 - **Backend (`src/server`):** .NET 10 (`net10.0`, C# 13, Nullable & ImplicitUsings enabled), ASP.NET Core Web API, Entity Framework Core 10 (`Sqlite`), SignalR, `NCrontab` 3.3.3, `Telegram.Bot` 22.0.0, `Scalar.AspNetCore` 2.10.3.
 - **Frontend (`src/client`):** React 19, TypeScript ~5.9, Vite 7, React Router DOM v7, Tailwind CSS v3, Radix UI (`alert-dialog`, `label`, `slot`, `switch`), Lucide React, `@xterm/xterm` 5.5 + `@xterm/addon-fit`, `@microsoft/signalr` 10, `cron-parser` + `cronstrue`.
 - **Storage (`./data`):** Dual SQLite databases (`server.db`, `logs.db`), ASP.NET Data Protection keyring (`data/keys/`), self-signed TLS cert (`data/server.pfx`), unpacked extensions (`data/extensions/{id}/`), and SSH `known_hosts`.
-- **Deployment:** Multi-stage `Dockerfile` (`.NET 10` + `Node 20` + `openssh-client` + `rsync` + `procps`), `docker-compose.yml` (ports `5001` HTTPS / `5000` HTTP), `entrypoint.sh` (production serves `wwwroot`; dev/override `CLIENT_DEV_MODE=true` runs Vite on `5173` alongside server).
+- **Deployment:** Multi-stage `Dockerfile` (`.NET 10` + `Node 20` + `openssh-client` + `rsync` + `procps`), `docker-compose.yml` (ports `5001` HTTPS, host storage mounted via `volumes:` under `/host/`), `entrypoint.sh` (production serves `wwwroot`; dev `CLIENT_DEV_MODE=true` runs Vite on `5173` alongside server).
 
 ---
 
@@ -37,8 +37,7 @@ description: >-
 │       └── SKILL.md                     # This file (architecture + rules source of truth)
 ├── .codellm/rules/rules.md              # CodeLLM/Cursor fallback rules
 ├── AGENTS.md / CLAUDE.md / ARCHITECTURE.md
-├── Dockerfile / docker-compose.yml / docker-compose-override.example.yml
-├── docker-compose-up.sh / docker-compose-down.sh / entrypoint.sh
+├── Dockerfile / docker-compose.yml / entrypoint.sh
 ├── remote_rsync_manager.slnx
 ├── HTTPTests/                           # Bruno API test collections
 ├── extension-example/                   # Sample external extension
@@ -178,7 +177,7 @@ Two SQLite databases prevent high-volume rsync log writes from locking applicati
 - **Auth (`AuthController`):** `POST /login`
 - **Dashboard (`DashboardController`):** `GET /api/dashboard/stats`
 - **Agents (`AgentController`, `/api/agent`):** `GET`, `GET /{id}`, `POST`, `PUT /{id}`, `DELETE /{id}`, `POST /validate`, `POST /{id}/validate` (accepts optional `RevalidateAgentRequest`; compares submitted SSH key against stored key and tests new key ephemerally without persisting until `PUT /{id}`), `GET /{id}/ssh-key`, `GET /{id}/browse`
-- **Backup Plans (`BackupPlanController`):** `GET/POST /api/backupplan`, `GET/PUT/DELETE /api/backupplan/{id}`, `GET /api/backupplan/agent/{agentId}`, `POST /api/backupplan/{id}/simulate`, `POST /api/backupplan/{id}/execute`
+- **Backup Plans (`BackupPlanController`):** `GET/POST /api/backupplan`, `GET/PUT/DELETE /api/backupplan/{id}`, `GET /api/backupplan/agent/{agentId}`, `POST /api/backupplan/{id}/simulate`, `POST /api/backupplan/{id}/execute` (creates `BackupExecution` eagerly and returns `{ message, backupPlanId, executionId }` so UI navigates directly to `/backup-plans/{id}/logs/{executionId}`)
 - **Logs & Executions (`BackupLogController`):** `GET /api/backupplan/{id}/executions`, `GET /api/backupplan/{id}/logs`, `GET /api/backupplan/{id}/logs/summary`, `GET /api/backupplan/{id}/executions/{executionId}/stats`, `GET /api/logs`, `GET /api/executions`
 - **Extensions (`ExtensionController`, `/api/extension`):** `GET`, `GET /{id}`, `POST`, `PUT /{id}`, `DELETE /{id}`, `POST /{id}/toggle-active`, `POST /{id}/execute`, `GET /{id}/executions`, `GET /{id}/executions/{executionId}`, `POST /{id}/stop`, `POST /{id}/executions/{executionId}/stop`
 - **Users (`UserController`):** `GET/POST /api/users`, `GET/PUT/DELETE /api/users/{id}`, `GET /api/users/me`, `PUT /api/users/me/change-password`, `PUT /api/users/me/change-username`, `PUT /api/users/me/preferences`, `PUT /api/users/{id}/change-password`, `PUT /api/users/{id}/change-username` (admin checks enforced for user management)

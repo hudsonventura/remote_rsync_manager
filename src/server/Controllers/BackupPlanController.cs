@@ -374,6 +374,19 @@ public class BackupPlanController : ControllerBase
                 return BadRequest(new { message = "Backup plan does not have rsync host configured" });
             }
 
+            var executionId = Guid.NewGuid();
+            var logContext = HttpContext.RequestServices.GetRequiredService<LogDbContext>();
+            logContext.BackupExecutions.Add(new BackupExecution
+            {
+                id = executionId,
+                backupPlanId = backupPlan.id,
+                name = $"{backupPlan.name} - Execution",
+                startDateTime = DateTime.UtcNow,
+                isAutomatic = false,
+                isSimulation = false
+            });
+            await logContext.SaveChangesAsync();
+
             var executor = HttpContext.RequestServices.GetRequiredService<BackupPlanExecutor>();
             
             // Execute asynchronously in the background (manual execution)
@@ -381,16 +394,21 @@ public class BackupPlanController : ControllerBase
             {
                 try
                 {
-                    await executor.ExecuteBackupPlanAsync(backupPlan, false);
-                    _logger.LogInformation("Manual execution of backup plan {BackupPlanId} completed successfully", id);
+                    await executor.ExecuteBackupPlanAsync(backupPlan, isAutomatic: false, isSimulation: false, preassignedExecutionId: executionId);
+                    _logger.LogInformation("Manual execution of backup plan {BackupPlanId} (Execution: {ExecutionId}) completed successfully", id, executionId);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error during manual execution of backup plan {BackupPlanId}", id);
+                    _logger.LogError(ex, "Error during manual execution of backup plan {BackupPlanId} (Execution: {ExecutionId})", id, executionId);
                 }
             });
 
-            return Accepted(new { message = "Backup plan execution started" });
+            return Accepted(new
+            {
+                message = "Backup plan execution started",
+                backupPlanId = id,
+                executionId = executionId
+            });
         }
         catch (Exception ex)
         {
